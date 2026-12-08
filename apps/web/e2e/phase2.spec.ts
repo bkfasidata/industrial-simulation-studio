@@ -80,7 +80,8 @@ test('P3: breakpoint via context menu, step over/into, inspector shows block & w
   const tb = (await page.locator('.blocklyToolboxDiv').boundingBox())!; const cx = Math.min(Math.max(bb.x + 40, tb.x + tb.width + 25), bb.x + bb.width - 6); // visible part of the block, not under the toolbox
   await page.mouse.click(cx, bb.y + bb.height / 2, { button: 'right' });
   await page.getByText('Đặt breakpoint').click();
-  expect(await page.evaluate((i) => (window as any).__iss.useStore.getState().programs[0].breakpoints.includes(i), id)).toBe(true);
+  // Blockly runs a context-menu action in a later frame (requestAnimationFrame + setTimeout)
+  await expect.poll(() => page.evaluate((i) => (window as any).__iss.useStore.getState().programs[0].breakpoints.includes(i), id)).toBe(true);
   await page.getByTestId('prog-run').click(); await waitState(page, 'paused', 60_000);
   expect(await sim<string>(page, "(w) => w.sim.interp.snapshot().tasks[0].blockId")).toBe(id); // paused BEFORE the grasp, at the breakpoint block
   expect(await sim<boolean>(page, "(w) => w.sim.workcell.devices.get([...w.sim.workcell.devices.keys()].find((k) => k.endsWith('_grip'))).getState('holding')")).toBe(false);
