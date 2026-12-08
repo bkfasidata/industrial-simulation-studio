@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
 /* eslint-disable @typescript-eslint/no-explicit-any */
-const SITE = process.env.SITE ?? 'https://bkfasidata.github.io/industrial-simulation-studio/';
+const SITE = process.env.SITE ?? 'https://sim.bkfasi.online/';
 
 test('deployed build: static assets, robot model, both Web Workers and WASM load and work', async ({ page }) => {
   const bad: string[] = []; const urls: string[] = [];

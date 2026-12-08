@@ -59,9 +59,11 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
+      - id: pages # base path is "" on a custom domain, "/<repo>" on github.io
+        uses: actions/configure-pages@v5
       - run: pnpm build
         env:
-          BASE_PATH: /${{ github.event.repository.name }}/
+          BASE_PATH: ${{ steps.pages.outputs.base_path }}/
       - uses: actions/upload-pages-artifact@v3
         with: { path: apps/web/dist }
 
