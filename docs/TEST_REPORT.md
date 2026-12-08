@@ -23,3 +23,17 @@ Light Mode (chỉ bật được, chưa kiểm tra mắt), mất WebGL context (
 
 # Phase 2 (2026-12-08)
 Unit/integration: **141 test / 10 file đạt**. E2E (Edge): **13 đạt** (A, B, C, D, perf + P1–P8). 100 chu kỳ headless: 705,8 s mô phỏng, 7,06 s/chu kỳ, 4,5 s thực, fingerprint hai lần chạy giống hệt. FPS ≈ 142 (1 robot + 30 hộp). Chi tiết: PHASE_2_FINAL_REPORT.md §7–§8.
+
+# Phase 3 (2026-12-08)
+Máy và trình duyệt: PHASE_3_FINAL_REPORT.md §6. E2E chạy headless với `--use-gl=swiftshader` (trừ `perf.spec.ts`).
+
+| Lệnh | Kết quả |
+|---|---|
+| `pnpm vitest run` | 19 file đạt, 1 bỏ qua · **213 test đạt**, 2 bỏ qua (benchmark) |
+| `playwright test` (apps/web, `PW_CHANNEL=msedge`) | **21/21 đạt**: studio 4, perf 1, Phase 2 8, Phase 3 8 |
+| `pnpm -r typecheck`, `tsc -p apps/web/tsconfig.json --noEmit` | đạt |
+| `vite build` | đạt (JS 6,9 MB, gzip 2,36 MB; WASM CAD 7,6 MB) |
+
+E2E Phase 3: P3-1 collision Stop gắn block · P3-2 vùng làm việc, Teaching Point, xem trước MoveJ · P3-3 Hybrid Physics + Cycle Time · P3-4 STEP đơn vị inch, lưu/reload · P3-5 file STEP hỏng · P3-6 URDF + DOBOT export · P3-7 Light Mode + ba nút bố cục · P3-8 cache vùng làm việc khi vật cản đổi kích thước.
+
+Chưa kiểm thử tự động: dry-run, xem trước MoveL, panel Collision, so sánh kịch bản và tải báo cáo trên UI, nhập CSV đối chiếu trên UI, URDF kèm mesh, tách component STEP, ánh xạ DO trong dialog DOBOT, robot/controller thật, Chrome/Firefox.

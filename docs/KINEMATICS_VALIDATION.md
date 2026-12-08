@@ -8,8 +8,31 @@ Cơ cấu hình bình hành (mimic trong URDF): `j2_2=j2, j3_2=-j2, j4_2=j3, j3_
 3. Nhiều nghiệm (elbow-up/down × front/back) đều thỏa FK; ngoài vùng làm việc → `unreachable-*`; vi phạm giới hạn → báo, không clamp; tâm trục J1 → `singular-base-axis`; gần duỗi thẳng → cờ `nearSingularity`.
 4. Offset công cụ xoay theo mặt bích; IK tính đúng với tool offset.
 ## CHƯA kiểm chứng / cần dữ liệu từ bạn
-- **Giới hạn khớp**: đang dùng giá trị URDF (J1 ±179.9°, J2 −8.0°…79.6°, J3 0…79.6°, J4 ±179.9°). Chưa đối chiếu với manual/controller DOBOT (có thể khác; chưa kiểm tra trong phiên này). *Cần: bảng giới hạn chính thức và định nghĩa J3 (tuyệt đối hay tương đối J2) của controller.*
+- **Giới hạn khớp**: đang dùng giá trị URDF (J1 ±179.9°, J2 −8.0°…79.6°, J3 0…79.6°, J4 ±179.9°). Chưa đối chiếu với manual/controller DOBOT (có thể khác; chưa kiểm tra trong phiên này). *Cần: bảng giới hạn chính thức.* Về J3, xem ánh xạ ROS bên dưới.
 - **TCP/mặt bích**: URDF không có khung tool; mặc định TCP = gốc trục J4. *Cần: offset mặt bích/tay kẹp thực tế.*
 - **Quy ước R** của DOBOT (gốc 0°, chiều) — hiện R = J1 + J4 (yaw mặt bích quanh Z).
 - **Giá trị tham chiếu từ controller thật** (cặp joint↔pose đo thực) để đối chiếu cuối cùng.
 - Tốc độ/gia tốc mặc định (120°/s, 500 mm/s…) là **giá trị tạm**, chưa hiệu chỉnh.
+
+## Phase 3: quy ước khớp Controller ↔ URDF
+Nguồn: `Dobot-Arm/MG400_ROS`, `bringup/include/bringup/convert.h` (MIT), cài đặt ở `adapter.ts`.
+| Khớp ROS | Giá trị theo khớp controller |
+|---|---|
+| j1 | J1 |
+| j2_1, j2_2 | J2 |
+| j3_1 | J3 − J2 |
+| j3_2 | −J2 |
+| j4_1 | −J3 |
+| j4_2 | J3 |
+| j5 | J4 |
+
+Suy ra góc tuyệt đối cẳng tay = J3 của controller; test xác nhận khớp với mimic của URDF đang dùng. Đây là bằng chứng từ mã driver chính thức, **không phải** số đo trên robot.
+
+## Mặt bích
+Mesh `link5.STL` kéo xuống khoảng 85 mm dưới gốc trục J4 (`MG400_FLANGE_BELOW_J4_MM = 85`). Solver mặc định vẫn đặt TCP tại gốc J4; ví dụ 6–9 đặt tool offset z = −85 mm. Giá trị **ước lượng**, cần đo trên robot.
+
+## Trạng thái: `Controller Validation Pending`
+- Một profile giới hạn duy nhất `urdf-export`, chưa xác minh; không nới giới hạn, không đổi chiều dài link.
+- Có thể nhập CSV/JSON (j1,j2,j3,j4,x,y,z,r) ở tab Vùng làm việc để so với FK (dung sai mặc định 1 mm / 0,5°). Test chỉ dùng dữ liệu tự sinh thay thế, không phải dữ liệu controller.
+- Chưa xác minh: định nghĩa cơ khí của khớp servo, quy ước R, chỉ số Tool/User, giới hạn khớp, tốc độ/gia tốc.
+- Hệ quả: trong giới hạn URDF, TCP chỉ xuống được độ cao khá lớn so với mặt đế (có test ghi nhận).
