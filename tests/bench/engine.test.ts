@@ -44,10 +44,10 @@ describe.skipIf(!process.env.BENCH)('engine benchmark', () => {
       if (name === 'ex9_kin_warn') { const ids = [...sim.workcell.objects.objects.keys()].filter((id) => id.includes('#p')); out('kinematic_spawned_products_with_collider', { products: ids.length, withCollider: ids.filter((id) => sim.workcell.collision.has(id)).length }); }
     }
 
-    for (const n of [30, 100, 300]) {
+    for (const n of [30, 100, 300, 1000]) {
       const e = example9(1); const base = exampleInput(e);
       const template = exampleInput(example8(1)).objects.find((o) => o.kind !== 'device' && o.primitive?.shape === 'box' && !o.product)!;
-      const boxes = Array.from({ length: n }, (_, i) => ({ ...template, id: `bench_box${i}`, name: `B${i}`, parentId: null, position: [-1500 + (i % 20) * 120, 900 + Math.floor(i / 20) * 120, 25] as [number, number, number], scale: [1, 1, 1] as [number, number, number], primitive: { shape: 'box' as const, size: [50, 50, 50] } }));
+      const boxes = Array.from({ length: n }, (_, i) => ({ ...template, id: `bench_box${i}`, name: `B${i}`, parentId: null, position: [-2000 + (i % 40) * 120, 900 + Math.floor(i / 40) * 120, 25] as [number, number, number], scale: [1, 1, 1] as [number, number, number], primitive: { shape: 'box' as const, size: [50, 50, 50] } }));
       const sim = new Simulation(); sim.setCollisionMode('warn'); sim.build({ ...base, objects: [...base.objects, ...boxes] });
       const r = compileForWorkcell(e.workspace as JWorkspace, sim.workcell, new BlockRegistry()); sim.load(r.program); sim.interp.start();
       out(`tick_ms_ex9_warn_plus_${n}_boxes`, ticks(sim, 10));

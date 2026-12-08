@@ -67,6 +67,24 @@ for (const [name, id, col] of [['running_ex9_kinematic_collision_off', 'ex9', 'd
   });
 }
 
+/** Example 9 running (robot, tool, products moving) surrounded by n fixed boxes. Added in one store update. */
+for (const n of [30, 100, 300, 1000]) {
+  test(`collider scaling: ${n} boxes`, async ({ page }) => {
+    await fresh(page); await openExample(page, 'ex9');
+    await page.evaluate((count) => {
+      const st = (window as any).__iss.useStore; const s = st.getState(); const objects = { ...s.objects }; const order = [...s.order];
+      for (let i = 0; i < count; i++) { const id = 'bench' + i; order.push(id); objects[id] = { id, name: 'B' + i, kind: 'primitive', parentId: null, primitive: { shape: 'box', size: [50, 50, 50] }, position: [-2000 + (i % 40) * 120, 700 + Math.floor(i / 40) * 120, 25], rotation: [0, 0, 0, 1], scale: [1, 1, 1], visible: true, locked: false }; }
+      st.setState({ objects, order });
+    }, n);
+    await page.waitForTimeout(3000);
+    for (const mode of ['disabled', 'warn'] as const) {
+      await page.getByTestId('sb-collision').selectOption(mode);
+      await page.getByTestId('prog-reset').click(); await page.getByTestId('prog-run').click(); await expect.poll(() => state(page)).toMatch(/running|waiting/);
+      await measure(page, `ex9_plus_${n}_boxes_collision_${mode}`);
+    }
+  });
+}
+
 test('CAD: STEP assembly import and render', async ({ page }) => {
   await fresh(page); await page.getByTestId('open-step').click();
   await page.getByTestId('step-file').setInputFiles(path.join(STEP, 'assembly-as1.stp'));

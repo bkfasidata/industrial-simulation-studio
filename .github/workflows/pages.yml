@@ -1,40 +1,97 @@
-name: Deploy to GitHub Pages
+name: CI and deploy
 on:
   push:
     branches: [master]
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
-  pages: write
-  id-token: write
 concurrency:
-  group: pages
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
+
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  verify:
+    name: Typecheck, unit, E2E, build
+    runs-on: windows-latest # Edge is preinstalled and it is the platform the project is developed on
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
-        with:
-          version: 10
+        with: { version: 10 }
       - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
+        with: { node-version: 22, cache: pnpm }
+      - uses: actions/setup-python@v5 # the DOBOT export tests execute the generated script against a fake SDK
+        with: { python-version: '3.13' }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r typecheck
+      - run: pnpm test
+      - run: pnpm e2e
+        env: { PW_CHANNEL: msedge, CI: 'true' }
+      - run: pnpm build
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: playwright-results, path: apps/web/test-results, if-no-files-found: ignore }
+
+  endurance:
+    name: 1,000-cycle endurance
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm vitest run packages/simulation-engine/src/endurance
+        env: { LONG: '1' }
+
+  build:
+    needs: [verify, endurance]
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions: { contents: read, pages: write, id-token: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
         env:
           BASE_PATH: /${{ github.event.repository.name }}/
       - uses: actions/upload-pages-artifact@v3
-        with:
-          path: apps/web/dist
+        with: { path: apps/web/dist }
+
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    permissions: { pages: write, id-token: write }
     environment:
       name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  check-deployed:
+    name: Check the deployed site
+    needs: deploy
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright test -c deploy-check/playwright.config.ts
+        working-directory: apps/web
+        env:
+          SITE: ${{ needs.deploy.outputs.url }}
+          PW_CHANNEL: msedge

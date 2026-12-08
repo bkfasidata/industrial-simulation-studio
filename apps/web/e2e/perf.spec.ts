@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 test.use({ launchOptions: { args: [] } });
+test.skip(!!process.env.CI, 'a measurement, not a check: it needs a real GPU');
 test('perf: FPS / draw calls / heap with 1 robot + 30 primitives (measurement, not a pass/fail on FPS)', async ({ page }) => {
   await page.goto('/'); await page.evaluate(async () => { const dbs = await indexedDB.databases(); await Promise.all(dbs.map((d) => new Promise((r) => { const q = indexedDB.deleteDatabase(d.name!); q.onsuccess = q.onerror = q.onblocked = () => r(null); }))); });
   await page.goto('/'); await expect(page.getByTestId('library')).toBeVisible();
