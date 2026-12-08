@@ -4,7 +4,7 @@ import { newId, logger } from '@iss/core';
 import { FrameGraph } from '@iss/coordinate-engine';
 import { Quaternion, Vector3 } from 'three';
 import { useShallow } from 'zustand/react/shallow';
-import { MG400_URDF_LIMITS_DEG } from '@iss/kinematics-engine';
+import { MG400_LIMITS_DEG, MG400_FLANGE_BELOW_J4_MM, forwardKinematics, basePoseToController } from '@iss/kinematics-engine';
 import { actions, useStore } from '../state/store';
 import { robots, useSim } from '../state/sim';
 import { objRefs } from './viewApi';
@@ -15,6 +15,20 @@ type FrameSel = 'base' | 'world' | 'tool';
 function useRobotId(): string | null {
   return useStore((s) => { const sel = s.selection.find((i) => robots.has(i)); return sel ?? [...robots.keys()][0] ?? null; });
 }
+/** The three points that are easy to confuse, all in the model's base frame. */
+function FramePoints({ joints, tcp, toolZ }: { joints: number[]; tcp: number[]; toolZ: number }) {
+  const j4 = forwardKinematics({ j1: joints[0]!, j2: joints[1]!, j3: joints[2]!, j4: joints[3]! });
+  const flange = { ...j4, z: j4.z - MG400_FLANGE_BELOW_J4_MM }; const ctrl = basePoseToController(flange);
+  const xyz = (p: { x: number; y: number; z: number }) => `${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}`;
+  return <div className="sec" data-testid="frame-points"><h4>Điểm tham chiếu (mm)</h4>
+    <div className="lbl">Gốc J4 (điểm tính của solver): <b data-testid="pt-j4">{xyz(j4)}</b></div>
+    <div className="lbl">Mặt bích (≈ {MG400_FLANGE_BELOW_J4_MM} mm dưới J4, theo bản vẽ): <b data-testid="pt-flange">{xyz(flange)}</b></div>
+    <div className="lbl">TCP (J4 + Tool offset): <b data-testid="pt-tcp">{tcp.slice(0, 3).map((v) => v.toFixed(1)).join(', ')}</b></div>
+    <div className="lbl">Mặt bích theo hệ controller (ước lượng, chưa đối chiếu): {xyz(ctrl)}</div>
+    {toolZ > -MG400_FLANGE_BELOW_J4_MM + 0.5 && <div className="text-amber-400">⚠ TCP đang nằm phía trên mặt bích (Tool Z = {toolZ} mm). Công cụ thật luôn ở dưới mặt bích: đặt Tool Z ≤ −{MG400_FLANGE_BELOW_J4_MM}.</div>}
+  </div>;
+}
+
 export function RobotPanel() {
   const id = useRobotId(); useSim((s) => s.tick);
   const [step, setStep] = useState(5); const [frame, setFrame] = useState<FrameSel>('base'); const [msg, setMsg] = useState('');
@@ -65,14 +79,15 @@ export function RobotPanel() {
     <div className="scroll" data-testid="robot-panel">
       <div className="sec"><h4>{name} — Joint Jog</h4>
         <div className="flex items-center gap-1 mb-1"><span className="lbl">Bước</span>{[1, 5, 10].map((s) => <button key={s} className={`btn ${step === s ? 'btn-on' : ''}`} onClick={() => setStep(s)}>{s}</button>)}</div>
-        {JN.map((k, i) => { const lim = MG400_URDF_LIMITS_DEG[k]; return (
+        {JN.map((k, i) => { const lim = MG400_LIMITS_DEG[k]; return (
           <div key={k} className="mb-1" data-testid={`jog-${k}`}>
             <div className="flex items-center gap-1"><b className="w-6">{k.toUpperCase()}</b>
               <button className="btn" onClick={() => { const n = [...r.mc.joints]; n[i] = n[i]! - step; setJoints(n); }} data-testid={`${k}-minus`}><Minus size={10} /></button>
               <input className="inp" data-testid={`${k}-value`} type="number" step={0.1} value={Number(j[i]!.toFixed(3))} onChange={(e) => { const n = [...r.mc.joints]; n[i] = Number(e.target.value); setJoints(n); }} />
               <button className="btn" onClick={() => { const n = [...r.mc.joints]; n[i] = n[i]! + step; setJoints(n); }} data-testid={`${k}-plus`}><Plus size={10} /></button></div>
             <input type="range" className="w-full" min={lim.min} max={lim.max} step={0.1} value={j[i]!} onChange={(e) => { const n = [...r.mc.joints]; n[i] = Number(e.target.value); setJoints(n); }} />
-            <div className="lbl">[{lim.min.toFixed(1)}°, {lim.max.toFixed(1)}°] (từ URDF — chưa đối chiếu manual)</div></div>); })}</div>
+            <div className="lbl">[{lim.min.toFixed(1)}°, {lim.max.toFixed(1)}°] (giao của URDF và User Guide V1.6 — chưa đối chiếu controller)</div></div>); })}</div>
+      <FramePoints joints={j} tcp={tcp} toolZ={r.tool[2]} />
       <div className="sec"><h4>TCP (hệ Base, mm/độ)</h4>
         <div className="grid grid-cols-4 gap-1 mb-1" data-testid="tcp">{['X', 'Y', 'Z', 'R'].map((a, i) => <div key={a}><div className="lbl">{a}</div><div data-testid={`tcp-${a}`}>{tcp[i]!.toFixed(2)}</div></div>)}</div>
         <div className="flex gap-1 mb-1 items-center"><span className="lbl">Hệ jog</span>{(['base', 'world', 'tool'] as const).map((f) => <button key={f} className={`btn ${frame === f ? 'btn-on' : ''}`} onClick={() => setFrame(f)}>{f}</button>)}</div>

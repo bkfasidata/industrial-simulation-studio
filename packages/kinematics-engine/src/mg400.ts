@@ -36,7 +36,16 @@ export const MG400_URDF_LIMITS_DEG: JointLimits4 = {
   j3: { min: rad2deg(0), max: rad2deg(1.39) },
   j4: { min: rad2deg(-3.14), max: rad2deg(3.14) },
 };
-export const MG400_LIMITS_SOURCE = 'urdf' as const;
+/** Motion ranges published in the DOBOT MG400 User Guide V1.6 (19 July 2023). */
+export const MG400_GUIDE_LIMITS_DEG: JointLimits4 = {
+  j1: { min: -160, max: 160 }, j2: { min: -25, max: 85 }, j3: { min: -25, max: 105 }, j4: { min: -360, max: 360 },
+};
+const both = (k: keyof JointLimits4) => ({ min: Math.max(MG400_URDF_LIMITS_DEG[k].min, MG400_GUIDE_LIMITS_DEG[k].min), max: Math.min(MG400_URDF_LIMITS_DEG[k].max, MG400_GUIDE_LIMITS_DEG[k].max) });
+/**
+ * Limits actually enforced: the INTERSECTION of the two sources, so neither can widen the other. Still unverified on a controller.
+ * No coupled J2/J3 constraint is published in the User Guide; none is modelled (see KINEMATICS_VALIDATION.md).
+ */
+export const MG400_LIMITS_DEG: JointLimits4 = { j1: both('j1'), j2: both('j2'), j3: both('j3'), j4: both('j4') };
 
 const ry = (x: number, z: number, th: number): [number, number] => [x * Math.cos(th) + z * Math.sin(th), -x * Math.sin(th) + z * Math.cos(th)];
 
@@ -63,7 +72,7 @@ export function urdfJointValuesRad(j: Joints4): Record<string, number> {
   return { j1: deg2rad(j.j1), j2: q2, j3: q3, j4: deg2rad(j.j4), j2_2, j3_2, j4_2, j3_1: j3_2, j4_1: -j4_2 };
 }
 
-export function validateLimits(j: Joints4, limits: JointLimits4 = MG400_URDF_LIMITS_DEG, eps = 1e-9): LimitViolation[] {
+export function validateLimits(j: Joints4, limits: JointLimits4 = MG400_LIMITS_DEG, eps = 1e-9): LimitViolation[] {
   const out: LimitViolation[] = [];
   (Object.keys(j) as (keyof Joints4)[]).forEach((k) => {
     const { min, max } = limits[k];
@@ -90,7 +99,7 @@ const wrapNear = (angDeg: number, refDeg: number): number => {
 
 export function inverseKinematics(target: CartesianPose, opts: IkOptions = {}): IkResult {
   const tool = opts.tool ?? ZERO_TOOL;
-  const limits = opts.limits ?? MG400_URDF_LIMITS_DEG;
+  const limits = opts.limits ?? MG400_LIMITS_DEG;
   const singCos = opts.singularityCos ?? 0.9995;
   const yaw = deg2rad(target.r);
   // Remove tool offset to get the J4 axis point.
@@ -170,7 +179,13 @@ export function linkPoints(j: Joints4): { A: [number, number, number]; B: [numbe
   return { A: P(...a), B: P(...b), C: P(...c), D: P(...d), q1, upper: [u[0] / un, u[1] / un], fore: [f[0] / fn, f[1] / fn] };
 }
 /**
- * Flange length measured from the OFFICIAL link5.STL bounding box: the mesh extends ~85 mm BELOW the J4 axis origin.
- * The solver's default TCP is that J4 origin; the physical flange face is therefore about 85 mm lower (approximation — verify on the robot).
+ * Three different points:
+ *  J4 origin   — the solver's reference point (what you get with a zero tool offset);
+ *  flange face — where a tool bolts on: 80 mm below the J4 origin (User Guide fig. 5.1: 357 mm above the base at home). Unverified.
+ *  TCP         — J4 origin + the configured tool offset.
  */
-export const MG400_FLANGE_BELOW_J4_MM = 85;
+export const MG400_FLANGE_BELOW_J4_MM = 80;
+/** Lowest point of the official link5.STL mesh below the J4 origin (includes the centring boss): size of the end collider. */
+export const MG400_END_ENVELOPE_BELOW_J4_MM = 85;
+/** Origin of the controller's base coordinates in this model's base frame: on the J1 axis at J2 height (User Guide fig. 5.5). */
+export const MG400_CONTROLLER_ORIGIN_IN_BASE: [number, number, number] = [MG400.j1Origin[0], 0, Math.round(MG400.j1Origin[2] + MG400.j2[1])];

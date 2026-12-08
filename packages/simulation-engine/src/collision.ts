@@ -1,5 +1,5 @@
 import { mat4, type Mat4, type Vec3 } from '@iss/core';
-import { linkPoints, type Joints4 } from '@iss/kinematics-engine';
+import { linkPoints, MG400_END_ENVELOPE_BELOW_J4_MM as END, type Joints4 } from '@iss/kinematics-engine';
 import { getRapier } from './rapier';
 import { StaticTree, overlaps, transformAabb, unionAabb, type Aabb } from './broadphase';
 
@@ -156,7 +156,7 @@ export function mg400ColliderSpecs(ownerId: string, group = G.ROBOT): Collider[]
   return [
     mk('base', 'Đế robot', { kind: 'cylinder', r: 95, h: 113 }), mk('shoulder', 'Thân vai (J1)', { kind: 'cylinder', r: 75, h: 152 }),
     mk('upper', 'Tay trên (link2)', { kind: 'box', size: [205, 40, 76] }), mk('forearm', 'Cẳng tay (link3)', { kind: 'box', size: [233, 30, 60] }),
-    mk('wrist', 'Cổ tay (link4)', { kind: 'box', size: [100, 50, 86] }), mk('flange', 'Mặt bích (link5)', { kind: 'cylinder', r: 20, h: 85 }),
+    mk('wrist', 'Cổ tay (link4)', { kind: 'box', size: [100, 50, 86] }), mk('flange', 'Mặt bích (link5)', { kind: 'cylinder', r: 20, h: END }),
   ];
 }
 /** Adjacent links of the same arm always touch mechanically → excluded from self-collision. */
@@ -175,6 +175,6 @@ export function mg400ColliderPoses(ownerId: string, j: Joints4, M: Mat4): Map<st
   put('upper', basis(mid(p.A, p.B), ud, lat)); // box length along arm
   put('forearm', basis(along(p.B, fd, (185 - 48) / 2), fd, lat));
   put('wrist', mat4.fromTranslation([p.C[0] + (88 - 11) / 2 * c, p.C[1] + (88 - 11) / 2 * s, p.C[2] + 2]));
-  put('flange', mat4.fromTranslation([p.D[0], p.D[1], p.D[2] - 85 / 2]));
+  put('flange', mat4.fromTranslation([p.D[0], p.D[1], p.D[2] - END / 2]));
   return out;
 }

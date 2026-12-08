@@ -3,10 +3,10 @@ import { logger } from '@iss/core';
 import { MG400_DEFINITION } from '@iss/device-engine';
 import { BlockRegistry, type ProgState, type Snapshot, type Value } from '@iss/program-runtime';
 import { RobotDevice, Simulation, initRapier, rapierReady, classifyPose, sampleWorkspace, clearWorkspaceCache, runScenario, buildReport, type Metrics, type CollisionRecord, type ScenarioResult, type CollisionMode, MG400_DEF_ID, buildCompileContext, compileProgramSet, type SetDiagnostic, type SimDevice } from '@iss/simulation-engine';
-import { MG400_URDF_LIMITS_DEG } from '@iss/kinematics-engine';
+import { MG400_LIMITS_DEG } from '@iss/kinematics-engine';
 import { useStore, actions } from './store';
 
-export { MG400_DEF_ID, MG400_URDF_LIMITS_DEG };
+export { MG400_DEF_ID, MG400_LIMITS_DEG };
 export const registry = new BlockRegistry();
 
 /** UI mirror of simulation state (updated ≈10 Hz; the 3D view reads the engine directly each frame). */

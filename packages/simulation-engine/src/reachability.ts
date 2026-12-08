@@ -1,5 +1,5 @@
 import { mat4, type Mat4 } from '@iss/core';
-import { inverseKinematics, MG400_URDF_LIMITS_DEG, type CartesianPose, type IkSolution, type JointLimits4, type Joints4, type ToolOffset } from '@iss/kinematics-engine';
+import { inverseKinematics, MG400_LIMITS_DEG, type CartesianPose, type IkSolution, type JointLimits4, type Joints4, type ToolOffset } from '@iss/kinematics-engine';
 import type { Collider, CollisionEngine } from './collision';
 import { mg400ColliderPoses } from './collision';
 
@@ -16,7 +16,7 @@ export interface ReachResult { status: ReachStatus; kinematic: boolean; withinLi
 
 const margin = (j: Joints4, lim: JointLimits4): number => Math.min(...(['j1', 'j2', 'j3', 'j4'] as const).map((k) => Math.min(j[k] - lim[k].min, lim[k].max - j[k])));
 function one(p: CartesianPose, o: ReachOptions): ReachResult {
-  const limits = o.limits ?? MG400_URDF_LIMITS_DEG; const ik = inverseKinematics(p, { tool: o.tool, limits });
+  const limits = o.limits ?? MG400_LIMITS_DEG; const ik = inverseKinematics(p, { tool: o.tool, limits });
   const kin = ik.solutions.length > 0; if (!kin) return { status: 'unreachable', kinematic: false, withinLimits: false };
   const best: IkSolution | null = ik.best; if (!best) return { status: 'limit-violation', kinematic: true, withinLimits: false };
   const mg = margin(best.joints, limits); let status: ReachStatus = 'ok'; if (best.nearSingularity) status = 'near-singular'; else if (mg < (o.nearLimitDeg ?? 3)) status = 'near-limit';

@@ -28,9 +28,11 @@ describe('real-robot validation dataset import', () => {
   it('status is "Controller Validation Pending" without data', () => { expect(validateAgainstDataset([]).status).toBe('Controller Validation Pending'); });
   it('validates a dataset (self-generated stand-in) and flags a deliberately wrong one — does not pretend to be controller data', () => {
     const js = [[0, 20, 20, 0], [30, 40, 10, 15], [-60, 10, 50, -40]]; const good = js.map((j) => { const p = forwardKinematics({ j1: j[0]!, j2: j[1]!, j3: j[2]!, j4: j[3]! }); return [...j, p.x, p.y, p.z, p.r]; });
-    const ok = parseReferenceData(csv(good)); expect(ok.errors).toEqual([]); expect(validateAgainstDataset(ok.rows).status).toBe('Controller Validated');
-    const bad = parseReferenceData(csv(good.map((r) => [...r.slice(0, 4), r[4]! + 3, r[5]!, r[6]!, r[7]!]))); expect(validateAgainstDataset(bad.rows)).toMatchObject({ status: 'Controller Validation Failed', n: 3 });
-    expect(validateAgainstDataset(bad.rows).maxPosErrMm).toBeCloseTo(3, 6);
+    const ok = parseReferenceData(csv(good)); expect(ok.errors).toEqual([]); const base = { tool: { x: 0, y: 0, z: 0 }, pose: { rOffsetDeg: 0, rSign: 1 as const, verified: false } };
+    expect(validateAgainstDataset(ok.rows, base)).toMatchObject({ status: 'Controller Validation Pending', n: 3 }); // matches, but three poses prove too little
+    expect(validateAgainstDataset(ok.rows, base).maxPosErrMm).toBeLessThan(1e-9);
+    const bad = parseReferenceData(csv(good.map((r) => [...r.slice(0, 4), r[4]! + 3, r[5]!, r[6]!, r[7]!]))); expect(validateAgainstDataset(bad.rows, base)).toMatchObject({ status: 'Controller Validation Failed', n: 3 });
+    expect(validateAgainstDataset(bad.rows, base).maxPosErrMm).toBeCloseTo(3, 6);
   });
   it('reports malformed rows and accepts JSON', () => {
     expect(parseReferenceData('j1,j2,j3,j4,x,y,z,r\n1,2,3,4,5,6,7').errors[0]).toMatch(/"r"/); expect(parseReferenceData('{oops').errors[0]).toMatch(/JSON/);

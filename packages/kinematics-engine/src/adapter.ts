@@ -1,5 +1,5 @@
 import { deg2rad } from '@iss/core';
-import { forwardKinematics, MG400_URDF_LIMITS_DEG } from './mg400';
+import { forwardKinematics, validateLimits, MG400_LIMITS_DEG, MG400_FLANGE_BELOW_J4_MM, MG400_CONTROLLER_ORIGIN_IN_BASE } from './mg400';
 import type { CartesianPose, Joints4, JointLimits4, ToolOffset } from './types';
 import { ZERO_TOOL } from './types';
 
@@ -25,15 +25,25 @@ export type ValidationStatus = 'Controller Validation Pending' | 'Controller Val
 export interface LimitProfile { id: string; label: string; source: string; verified: boolean; limits: JointLimits4 }
 /** Limits are NEVER widened to reach more points. Only one profile exists until a controller-verified table is supplied. */
 export const MG400_LIMIT_PROFILES: LimitProfile[] = [
-  { id: 'urdf-export', label: 'URDF (xuất từ SolidWorks)', source: 'Dobot-Arm/MG400_ROS mg400_description.urdf', verified: false, limits: MG400_URDF_LIMITS_DEG },
+  { id: 'urdf-export', label: 'URDF ∩ User Guide V1.6', source: 'Giao của Dobot-Arm/MG400_ROS mg400_description.urdf và MG400 User Guide V1.6', verified: false, limits: MG400_LIMITS_DEG },
 ];
 export const customLimitProfile = (id: string, label: string, limits: JointLimits4, source: string): LimitProfile => ({ id, label, source, verified: false, limits });
 
-/** Pose conventions between controller and the solver's base frame; defaults are IDENTITY and flagged unverified. */
-export interface ControllerPoseAdapter { rOffsetDeg: number; rSign: 1 | -1; verified: boolean }
+/**
+ * Conventions between controller coordinates and the solver's base frame.
+ *   base.xyz = controller.xyz + originMm
+ *   base.r   = rSign * controller.r + rOffsetDeg
+ */
+export interface ControllerPoseAdapter { rOffsetDeg: number; rSign: 1 | -1; originMm?: [number, number, number]; verified: boolean }
 export const IDENTITY_POSE_ADAPTER: ControllerPoseAdapter = { rOffsetDeg: 0, rSign: 1, verified: false };
-export const controllerPoseToBase = (p: CartesianPose, a: ControllerPoseAdapter = IDENTITY_POSE_ADAPTER): CartesianPose => ({ ...p, r: a.rSign * p.r + a.rOffsetDeg });
-export const basePoseToController = (p: CartesianPose, a: ControllerPoseAdapter = IDENTITY_POSE_ADAPTER): CartesianPose => ({ ...p, r: a.rSign * (p.r - a.rOffsetDeg) });
+/** Origin from the User Guide drawing; R convention assumed. Unverified until compared with GetPose() of a real controller. */
+export const MG400_GUIDE_POSE_ADAPTER: ControllerPoseAdapter = { rOffsetDeg: 0, rSign: 1, originMm: MG400_CONTROLLER_ORIGIN_IN_BASE, verified: false };
+export function controllerPoseToBase(p: CartesianPose, a: ControllerPoseAdapter = MG400_GUIDE_POSE_ADAPTER): CartesianPose {
+  const [ox, oy, oz] = a.originMm ?? [0, 0, 0]; return { x: p.x + ox, y: p.y + oy, z: p.z + oz, r: a.rSign * p.r + a.rOffsetDeg };
+}
+export function basePoseToController(p: CartesianPose, a: ControllerPoseAdapter = MG400_GUIDE_POSE_ADAPTER): CartesianPose {
+  const [ox, oy, oz] = a.originMm ?? [0, 0, 0]; return { x: p.x - ox, y: p.y - oy, z: p.z - oz, r: a.rSign * (p.r - a.rOffsetDeg) };
+}
 
 /** User Frame: rigid frame (translation + yaw) expressed in the robot base frame. Controller User index 0 = base. */
 export interface UserFrame { x: number; y: number; z: number; rDeg: number }
@@ -49,33 +59,59 @@ export function basePoseToUser(p: CartesianPose, u: UserFrame): CartesianPose {
 
 // ---------- validation data from a REAL robot (CSV/JSON import; never sends anything to a robot) ----------
 export interface ReferenceRow { j1: number; j2: number; j3: number; j4: number; x: number; y: number; z: number; r: number }
+const KEYS: (keyof ReferenceRow)[] = ['j1', 'j2', 'j3', 'j4', 'x', 'y', 'z', 'r'];
 export function parseReferenceData(text: string): { rows: ReferenceRow[]; errors: string[] } {
   const errors: string[] = []; const rows: ReferenceRow[] = []; const t = text.trim();
-  const push = (o: Record<string, unknown>, where: string) => {
-    const keys: (keyof ReferenceRow)[] = ['j1', 'j2', 'j3', 'j4', 'x', 'y', 'z', 'r']; const row = {} as ReferenceRow;
-    for (const k of keys) { const v = Number(o[k]); if (o[k] === undefined || o[k] === '' || !Number.isFinite(v)) { errors.push(`${where}: thiếu hoặc sai cột "${k}"`); return; } row[k] = v; }
+  const push = (o: unknown, where: string) => {
+    if (!o || typeof o !== 'object' || Array.isArray(o)) { errors.push(`${where}: không phải một dòng dữ liệu`); return; }
+    const src = Object.fromEntries(Object.entries(o).map(([k, v]) => [k.toLowerCase(), v])); const row = {} as ReferenceRow;
+    for (const k of KEYS) {
+      const raw = src[k]; // only numbers and numeric text: Number(null), Number(true) and Number(' ') would silently become values
+      const v = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
+      if (!Number.isFinite(v)) { errors.push(`${where}: thiếu hoặc sai cột "${k}"`); return; }
+      row[k] = v;
+    }
     rows.push(row);
   };
-  if (t.startsWith('[') || t.startsWith('{')) {
-    try { const j = JSON.parse(t); (Array.isArray(j) ? j : j.rows ?? []).forEach((o: Record<string, unknown>, i: number) => push(Object.fromEntries(Object.entries(o).map(([k, v]) => [k.toLowerCase(), v])), `JSON[${i}]`)); }
-    catch (e) { errors.push('JSON không hợp lệ: ' + (e as Error).message); }
+  if (!t) errors.push('File rỗng');
+  else if (t.startsWith('[') || t.startsWith('{')) {
+    try {
+      const j: unknown = JSON.parse(t); const list = Array.isArray(j) ? j : (j as { rows?: unknown }).rows;
+      if (!Array.isArray(list)) errors.push('JSON phải là một mảng hoặc có trường "rows" là mảng'); else list.forEach((o, i) => push(o, `JSON[${i}]`));
+    } catch (e) { errors.push('JSON không hợp lệ: ' + (e as Error).message); }
   } else {
     const lines = t.split(/\r?\n/).filter((l) => l.trim() && !l.trim().startsWith('#')); const head = (lines.shift() ?? '').split(/[,;\t]/).map((h) => h.trim().toLowerCase());
     lines.forEach((l, i) => { const c = l.split(/[,;\t]/); push(Object.fromEntries(head.map((h, k) => [h, c[k]?.trim()])), `dòng ${i + 2}`); });
   }
+  if (!rows.length && !errors.length) errors.push('Không có dòng dữ liệu nào');
   return { rows, errors };
 }
-export interface DatasetReport { status: ValidationStatus; n: number; maxPosErrMm: number; rmsPosErrMm: number; maxRErrDeg: number; worst?: { index: number; errMm: number }; note: string }
-/** Compare FK of the solver with controller-measured (joints → pose) pairs. Tolerances default to 1 mm / 0.5°. */
+export interface DatasetReport { status: ValidationStatus; n: number; maxPosErrMm: number; rmsPosErrMm: number; maxRErrDeg: number; worst?: { index: number; errMm: number }; /** mean (controller − model): a large constant value points at the frame or tool definition */ meanOffsetMm?: [number, number, number]; note: string }
+/** A match on a handful of similar poses proves little: both are required before "Controller Validated". */
+export const VALIDATION_MIN_SAMPLES = 10;
+export const VALIDATION_MIN_SPAN_DEG = { j1: 60, j2: 30, j3: 30, j4: 60 } as const;
+/**
+ * Compare FK of the solver with controller (joints → pose) pairs given in CONTROLLER coordinates with User 0 / Tool 0 (flange).
+ * Tolerances default to 1 mm / 0.5°. The application cannot know where the numbers come from: only data read from a real
+ * controller (GetAngle/GetPose), independently of this model, means anything.
+ */
 export function validateAgainstDataset(rows: ReferenceRow[], opts: { tool?: ToolOffset; pose?: ControllerPoseAdapter; tolMm?: number; tolDeg?: number } = {}): DatasetReport {
   if (!rows.length) return { status: 'Controller Validation Pending', n: 0, maxPosErrMm: 0, rmsPosErrMm: 0, maxRErrDeg: 0, note: 'Chưa có dữ liệu đo từ controller thật.' };
-  const tolMm = opts.tolMm ?? 1, tolDeg = opts.tolDeg ?? 0.5; let max = 0, sq = 0, maxR = 0; let worst = 0;
+  const tolMm = opts.tolMm ?? 1, tolDeg = opts.tolDeg ?? 0.5; let max = 0, sq = 0, maxR = 0, worst = 0, outside = 0; const sum: [number, number, number] = [0, 0, 0];
   rows.forEach((r, i) => {
-    const fk = controllerPoseToBase(forwardKinematics({ j1: r.j1, j2: r.j2, j3: r.j3, j4: r.j4 }, opts.tool ?? ZERO_TOOL), opts.pose);
-    const e = Math.hypot(fk.x - r.x, fk.y - r.y, fk.z - r.z); const dr = Math.abs(((fk.r - r.r + 540) % 360) - 180);
+    const joints = { j1: r.j1, j2: r.j2, j3: r.j3, j4: r.j4 };
+    if (validateLimits(joints).length) outside++;
+    const model = basePoseToController(forwardKinematics(joints, opts.tool ?? { x: 0, y: 0, z: -MG400_FLANGE_BELOW_J4_MM }), opts.pose ?? MG400_GUIDE_POSE_ADAPTER);
+    const e = Math.hypot(model.x - r.x, model.y - r.y, model.z - r.z); const dr = Math.abs(((((model.r - r.r) % 360) + 540) % 360) - 180);
+    sum[0] += r.x - model.x; sum[1] += r.y - model.y; sum[2] += r.z - model.z;
     sq += e * e; if (e > max) { max = e; worst = i; } if (dr > maxR) maxR = dr;
   });
   const ok = max <= tolMm && maxR <= tolDeg;
-  return { status: ok ? 'Controller Validated' : 'Controller Validation Failed', n: rows.length, maxPosErrMm: max, rmsPosErrMm: Math.sqrt(sq / rows.length), maxRErrDeg: maxR, worst: { index: worst, errMm: max },
-    note: ok ? `FK khớp dữ liệu controller trong ${tolMm} mm / ${tolDeg}° (${rows.length} mẫu).` : 'FK lệch so với controller: kiểm tra TCP/Tool, quy ước R, hoặc cần Robot Definition riêng — KHÔNG nới giới hạn khớp.' };
+  const thin = rows.length < VALIDATION_MIN_SAMPLES || (['j1', 'j2', 'j3', 'j4'] as const).some((k) => Math.max(...rows.map((r) => r[k])) - Math.min(...rows.map((r) => r[k])) < VALIDATION_MIN_SPAN_DEG[k]);
+  const status: ValidationStatus = !ok ? 'Controller Validation Failed' : thin ? 'Controller Validation Pending' : 'Controller Validated';
+  const note = (!ok ? 'FK lệch so với dữ liệu: kiểm tra hệ User/Tool, mặt bích, quy ước R — KHÔNG nới giới hạn khớp hay đổi chiều dài link.'
+    : thin ? `Khớp trên mẫu đã nhập nhưng chưa đủ để kết luận (cần ≥ ${VALIDATION_MIN_SAMPLES} mẫu trải rộng: J1 ≥ ${VALIDATION_MIN_SPAN_DEG.j1}°, J2/J3 ≥ ${VALIDATION_MIN_SPAN_DEG.j2}°, J4 ≥ ${VALIDATION_MIN_SPAN_DEG.j4}°).`
+      : `FK khớp dữ liệu trong ${tolMm} mm / ${tolDeg}° (${rows.length} mẫu). Chỉ có giá trị nếu dữ liệu đo độc lập từ controller thật.`)
+    + (outside ? ` ${outside} mẫu có khớp ngoài giới hạn đang dùng.` : '');
+  return { status, n: rows.length, maxPosErrMm: max, rmsPosErrMm: Math.sqrt(sq / rows.length), maxRErrDeg: maxR, worst: { index: worst, errMm: max }, meanOffsetMm: sum.map((v) => v / rows.length) as [number, number, number], note };
 }

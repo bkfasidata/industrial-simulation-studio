@@ -105,7 +105,7 @@ export function DobotExportDialog({ onClose }: { onClose: () => void }) {
   const run = () => {
     const c = compileAll(); if (!c.ok) { setRes({ code: '', ok: false, issues: c.diagnostics.filter((d) => d.severity === 'error').map((d) => ({ blockId: d.blockId, message: `Lỗi biên dịch: ${d.message}`, severity: 'error' as const })), lineMap: {}, status: 'unverified', unsupportedBlocks: [] }); return; }
     const pts = new Map(points.map((p) => [p.id, { name: p.name, joints: p.joints, cartesian: p.cartesian, deviceId: p.deviceId }])); const wired = new Set(conns.map((x) => x.to));
-    const o: PostOptions = { robotId: robot, points: pts, ip, deviceName: (id) => objs[id]?.name ?? id, actionMap: map, toolIndex: toolIndex === '' ? undefined : Number(toolIndex), simWiredSignals: wired }; setRes(exportDobotPython(c.program, o));
+    const o: PostOptions = { robotId: robot, points: pts, ip, deviceName: (id) => objs[id]?.name ?? id, actionMap: map, simTool: robots.get(robot)?.tool, toolIndex: toolIndex === '' ? undefined : Number(toolIndex), simWiredSignals: wired }; setRes(exportDobotPython(c.program, o));
   };
   useEffect(() => { if (robot) run(); }, [robot]); // eslint-disable-line react-hooks/exhaustive-deps
   const unmapped = useMemo(() => [...new Set((res?.issues ?? []).map((i) => /Hành động "(\w+)" của "([^"]+)"/.exec(i.message)).filter(Boolean).map((m) => `${m![2]}|${m![1]}`))], [res]);

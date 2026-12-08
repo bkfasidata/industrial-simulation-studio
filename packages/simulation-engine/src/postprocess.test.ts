@@ -51,6 +51,14 @@ describe('DOBOT offline postprocessor (Python / official TCP-IP SDK)', () => {
     const calls = runFake(res.code).map((c) => c[0]); expect(calls.filter((c) => c === 'JointMovJ')).toHaveLength(1 + 3 * 2); // Home + (P1 + Home) × 3
     expect(calls.filter((c) => c === 'MovL')).toHaveLength(3); expect(calls.filter((c) => c === 'Sync').length).toBe(1 + 9); // every synchronous motion is followed by Sync
   });
+  it('Cartesian moves are converted to controller coordinates (flange, origin at J2 height) and flagged unverified', () => {
+    const ex = example1(); const { res } = exportOf(ex); const movl = runFake(res.code).filter((c) => c[0] === 'MovL')[0]!.slice(1) as number[];
+    const p = ex.points.find((x) => res.code.includes(`teaching point "${x.name}"`) && x.cartesian.length === 4 && Math.abs(x.cartesian[0]! + 5 - movl[0]!) < 0.01 && Math.abs(x.cartesian[2]! - 80 - 228 - movl[2]!) < 0.01);
+    expect(p, JSON.stringify({ movl, points: ex.points.map((x) => x.cartesian) })).toBeDefined(); // zero tool: flange = TCP - 80 mm, then minus the origin [-5, 0, 228]
+    expect(res.issues.some((i) => i.severity === 'warning' && /GetPose/.test(i.message))).toBe(true);
+    const flangeTool = exportOf(ex, { simTool: [0, 0, -80] }).res; const m2 = runFake(flangeTool.code).filter((c) => c[0] === 'MovL')[0]!.slice(1) as number[];
+    expect(m2[2]! - movl[2]!).toBeCloseTo(80, 2); // a TCP already on the flange needs no flange correction
+  });
   it('maps lines back to blocks', () => {
     const { res, r } = exportOf(example1()); const ids = new Set(Object.values(res.lineMap)); const blockIds = new Set<string>(); const walk = (l: unknown[]) => (l as { blockId: string; body?: unknown[] }[]).forEach((s) => { blockIds.add(s.blockId); if (s.body) walk(s.body); }); walk(r.program.main);
     expect([...ids].every((i) => blockIds.has(i))).toBe(true); expect(ids.size).toBeGreaterThanOrEqual(5);

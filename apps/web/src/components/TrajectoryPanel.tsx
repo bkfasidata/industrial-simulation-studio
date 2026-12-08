@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { MG400_URDF_LIMITS_DEG } from '@iss/kinematics-engine';
+import { MG400_LIMITS_DEG } from '@iss/kinematics-engine';
 import { useStore, actions } from '../state/store';
 import { robots, useSim, sim } from '../state/sim';
 import { cancelDryRun, clearTrajectories, dryRun, previewMotion, useAnalysis } from '../state/analysis';
@@ -26,7 +26,7 @@ export function TrajectoryPanel() {
       {msg && <div className="text-amber-400" data-testid="traj-msg">⚠ {msg}</div>}
       {t && <div data-testid="traj-result"><b>{t.label}</b> — {t.recording.status === 'done' ? 'hợp lệ' : `LỖI: ${t.recording.error ?? t.recording.status}`} · thời gian dự kiến {t.recording.duration.toFixed(2)} s (mô hình, chưa hiệu chỉnh) · {t.hits.length ? <b className="text-red-400" data-testid="traj-hits">{t.hits.length} mẫu có va chạm (đầu tiên tại t={t.hits[0]!.t.toFixed(2)} s)</b> : <span data-testid="traj-hits" className="text-green-400">không phát hiện va chạm ở các mẫu</span>}
         <div className="lbl">Lấy mẫu rời rạc (20 ms): vật mỏng có thể lọt giữa hai mẫu.</div>
-        <LineChart testId="chart-joint" title="Góc khớp – thời gian" yLabel="°" series={j.map((k, i) => ({ name: k.toUpperCase(), color: colors[i]!, points: samples.map((s) => [s.t, s.joints[i]!] as [number, number]) }))} band={[{ min: MG400_URDF_LIMITS_DEG.j2.min, max: MG400_URDF_LIMITS_DEG.j2.max, label: 'giới hạn J2' }]} />
+        <LineChart testId="chart-joint" title="Góc khớp – thời gian" yLabel="°" series={j.map((k, i) => ({ name: k.toUpperCase(), color: colors[i]!, points: samples.map((s) => [s.t, s.joints[i]!] as [number, number]) }))} band={[{ min: MG400_LIMITS_DEG.j2.min, max: MG400_LIMITS_DEG.j2.max, label: 'giới hạn J2' }]} />
         <LineChart testId="chart-tcpspeed" title="Tốc độ TCP – thời gian" yLabel="mm/s" series={[{ name: 'TCP', color: '#3b82f6', points: samples.map((s) => [s.t, s.tcpSpeed] as [number, number]) }]} />
         <LineChart testId="chart-jspeed" title="Tốc độ khớp – thời gian" yLabel="°/s" series={j.map((k, i) => ({ name: k.toUpperCase(), color: colors[i]!, points: samples.map((s) => [s.t, s.jointSpeed[i]!] as [number, number]) }))} />
         <LineChart testId="chart-acc" title="Gia tốc TCP – thời gian" yLabel="mm/s²" series={[{ name: 'a', color: '#a855f7', points: samples.map((s) => [s.t, s.tcpAcc] as [number, number]) }]} />
