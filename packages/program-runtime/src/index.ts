@@ -6,3 +6,4 @@ export * from './values';
 export * from './interpreter';
 export * from './registry';
 export * from './compiler2';
+export * from './postprocess';
