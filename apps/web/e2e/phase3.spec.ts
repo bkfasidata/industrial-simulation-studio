@@ -21,9 +21,10 @@ test('P3-1: collision mode Stop blocks a program with a block-mapped error; Disa
   await expect.poll(() => rt(page), { timeout: 60_000 }).toBe('error');
   const log = await page.evaluate(() => (window as any).__iss.useSim.getState().collisions as any[]);
   expect(log.length).toBeGreaterThan(0); expect(log[0].blockId).toBeTruthy();
+  expect(await page.evaluate(() => (window as any).__iss.sim.interp.error?.blockId)).toBe(log[0].blockId); // the program error points at the colliding block
   await page.getByTestId('prog-reset').click();
   await page.getByTestId('sb-collision').selectOption('disabled'); await page.getByTestId('prog-run').click();
-  await expect.poll(() => rt(page), { timeout: 90_000 }).toMatch(/finished|done|idle/);
+  await expect.poll(() => rt(page), { timeout: 90_000 }).toBe('completed');
   expect(errs).toEqual([]);
 });
 
@@ -46,7 +47,7 @@ test('P3-3: Hybrid Physics mode runs example 8 and Cycle Time view shows bottlen
   await expect(page.getByTestId('sb-mode')).toHaveValue('physics');
   await page.getByTestId('prog-speed').selectOption('10').catch(() => undefined);
   await page.getByTestId('prog-run').click();
-  await expect.poll(() => rt(page), { timeout: 150_000 }).toMatch(/finished|done|idle/);
+  await expect.poll(() => rt(page), { timeout: 150_000 }).toBe('completed');
   await page.getByTestId('nav-analyze').click(); await expect(page.getByTestId('analysis')).toBeVisible();
   await expect(page.getByTestId('cycle-bars')).toBeVisible(); await expect(page.getByTestId('bottlenecks')).toBeVisible();
   expect(await page.getByTestId('analysis').innerText()).not.toMatch(/OEE/);
@@ -60,7 +61,7 @@ test('P3-4: STEP import produces an mm asset; save/reload keeps it', async ({ pa
   await page.getByRole('button', { name: 'Đọc file' }).click();
   await expect(page.getByTestId('step-result')).toBeVisible({ timeout: 90_000 });
   const size = (await page.getByTestId('step-size').innerText()).replace(/[^\d.×]/g, '').split('×').map(Number);
-  expect(size.every((v) => Math.abs(v - 25.4) < 0.1 || v > 0)).toBe(true); // inch cube reported in mm
+  expect(size).toHaveLength(3); for (const v of size) expect(Math.abs(v - 1000)).toBeLessThan(0.5); // inch-unit fixture is the same 1000 mm cube as cube-mm.step
   await page.getByTestId('step-import').click(); await expect(page.getByTestId('step-done')).toBeVisible({ timeout: 30_000 });
   await page.getByTestId('step-dialog-close').click();
   await expect(page.getByTestId('asset-row').first()).toBeVisible();
