@@ -2,7 +2,7 @@ import { Play, Pause, Square, RotateCcw, ShieldCheck, Layers } from 'lucide-reac
 import { useState } from 'react';
 import { useStore, actions } from '../state/store';
 import { pauseProgram, resetProgram, resumeProgram, runProgram, setCollisionMode, setSimMode, setSpeed, stopProgram, useSim } from '../state/sim';
-import { lastCheck, useAnalysis, validateAllNow } from '../state/analysis';
+import { cancelDryRun, lastCheck, useAnalysis, validateAllNow } from '../state/analysis';
 import type { CollisionMode } from '@iss/simulation-engine';
 
 /** Simulation control bar: run control, Kinematic ↔ Hybrid Physics, collision mode, validation, layer toggles. */
@@ -17,9 +17,10 @@ export function SimBar() {
       <label className="flex items-center gap-1 ml-1">Chế độ <select className="inp !w-36" data-testid="sb-mode" value={settings.simMode} disabled={live} onChange={(e) => { const r = setSimMode(e.target.value as 'kinematic' | 'physics'); setMsg(r ?? ''); }}><option value="kinematic">Kinematic</option><option value="physics" disabled={!s.engineReady}>Hybrid Physics</option></select></label>
       <label className="flex items-center gap-1 ml-1">Collision <select className="inp !w-32" data-testid="sb-collision" value={settings.collisionMode} disabled={!s.engineReady} onChange={(e) => setCollisionMode(e.target.value as CollisionMode)}><option value="disabled">Disabled</option><option value="warn">Warning</option><option value="pause">Pause</option><option value="stop">Stop</option></select></label>
       <button className="btn ml-1" data-testid="sb-validate" disabled={busy} onClick={async () => { setBusy(true); setMsg(await validateAllNow()); setBusy(false); }}><ShieldCheck size={12} />Kiểm tra chương trình</button>
+      {busy && <button className="btn" data-testid="sb-cancel" onClick={cancelDryRun}>Hủy kiểm tra</button>}
       <button className="btn" data-testid="sb-layers" onClick={() => setOpen(!open)}><Layers size={12} />Lớp hiển thị</button>
       {open && <div className="absolute top-full left-2 z-30 bg-panel border border-line rounded p-2 grid gap-1 shadow-lg">{L('trajectory', 'Quỹ đạo TCP')}{L('workspace', 'Vùng làm việc')}{L('colliders', 'Collider')}{L('frames', 'Hệ tọa độ (TCP)')}{L('zones', 'Vùng cảm biến')}</div>}
-      <span className="ml-auto flex items-center gap-2 lbl" data-testid="sb-status"><span>{s.runtime}</span><span>t={s.simTime.toFixed(1)}s</span>{s.collisions.length > 0 && <b className="text-red-400" data-testid="sb-collisions">⚠ {s.collisions.length} va chạm</b>}{s.physicsStats && <span title="Physics step">⚙ {s.physicsStats.dynamic} vật · {s.physicsStats.sleeping} ngủ · {s.physicsStats.stepMs.toFixed(2)} ms</span>}</span>
+      <span className="ml-auto flex items-center gap-2 lbl" data-testid="sb-status"><span>{s.runtime}</span><span>t={s.simTime.toFixed(1)}s</span>{s.collisionCounts.run + s.collisionCounts.idle > 0 && <b className="text-red-400" data-testid="sb-collisions">⚠ {s.collisionCounts.run + s.collisionCounts.idle} va chạm</b>}{s.physicsStats && <span title="Physics step">⚙ {s.physicsStats.dynamic} vật · {s.physicsStats.sleeping} ngủ · {s.physicsStats.stepMs.toFixed(2)} ms</span>}</span>
       {(msg || lastCheck.text) && <div className="w-full lbl" data-testid="sb-msg">{msg || lastCheck.text}</div>}
     </div>
   );

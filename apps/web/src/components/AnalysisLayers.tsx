@@ -7,6 +7,7 @@ import { useStore } from '../state/store';
 import { sim, useSim } from '../state/sim';
 import { useAnalysis } from '../state/analysis';
 import { REACH_COLORS } from './ReachPanel';
+import { ColliderMesh } from './ColliderShapes';
 
 /** Workspace / reachability point cloud (instanced; coloured by status; optional slice). Drawn in the ROBOT BASE frame. */
 function WorkspaceLayer() {
@@ -40,9 +41,10 @@ function ColliderLayer({ on }: { on: boolean }) {
     const g = group.current; if (g) { g.visible = on; if (on) { const poses = sim.workcell.collisionPoses(); const hot = new Set(sim.workcell.lastHits.flatMap((h) => [h.a.id, h.b.id])); for (const c of g.children) { const m = poses.get(c.name); if (!m) { c.visible = false; continue; } c.visible = true; c.matrixAutoUpdate = false; c.matrix.fromArray(m); (c as unknown as { material: LineBasicMaterial }).material.color.set(hot.has(c.name) ? '#ff2020' : '#00d1ff'); } } }
     const h = hits.current; if (h) { const pts = sim.workcell.lastHits; h.children.forEach((c, i) => { const p = pts[i]; c.visible = !!p; if (p) c.position.set(p.point[0], p.point[1], p.point[2]); }); }
   });
+  useSim((s) => s.registryVersion); useSim(() => sim.workcell.collision.size); // re-list after a rebuild or a spawn
   const cols = on ? sim.workcell.collision.list() : [];
   return (<>
-    <group ref={group}>{cols.map((c) => <mesh key={c.id} name={c.id}>{c.shape.kind === 'box' ? <boxGeometry args={c.shape.size} /> : c.shape.kind === 'sphere' ? <sphereGeometry args={[c.shape.r, 12, 8]} /> : c.shape.kind === 'cylinder' ? <cylinderGeometry args={[c.shape.r, c.shape.r, c.shape.h, 16]} /> : <boxGeometry args={[10, 10, 10]} />}<meshBasicMaterial wireframe color="#00d1ff" /></mesh>)}</group>
+    <group ref={group}>{cols.map((c) => <ColliderMesh key={c.id} c={c} />)}</group>
     <group ref={hits}>{Array.from({ length: 8 }).map((_, i) => <mesh key={i} visible={false}><sphereGeometry args={[6, 10, 10]} /><meshBasicMaterial color="#ff2020" depthTest={false} /></mesh>)}</group>
     {sel && <mesh position={sel.point} key={sel.id}><sphereGeometry args={[9, 12, 12]} /><meshBasicMaterial color="#ff2020" depthTest={false} transparent opacity={0.85} /></mesh>}
     <group visible={live.length > 0} />

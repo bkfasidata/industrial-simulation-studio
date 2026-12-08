@@ -4,7 +4,7 @@ import { MG400_LIMIT_PROFILES } from '@iss/kinematics-engine';
 import { buildReport, compareMetrics, ASSUMPTIONS, type Metrics } from '@iss/simulation-engine';
 import { useStore } from '../state/store';
 import { robots, sim, useSim, mainWorkspace, compileAll } from '../state/sim';
-import { runComparison, useAnalysis } from '../state/analysis';
+import { cancelScenario, runComparison, useAnalysis } from '../state/analysis';
 import { Gantt, type GanttLane } from './charts';
 
 const card = (label: string, value: string, sub?: string, tid?: string) => <div className="border border-line rounded p-2" data-testid={tid}><div className="lbl">{label}</div><div className="text-base font-semibold">{value}</div>{sub && <div className="lbl">{sub}</div>}</div>;
@@ -12,7 +12,7 @@ const f = (v: number | null | undefined, d = 2) => (v === null || v === undefine
 const download = (name: string, text: string, type: string) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); };
 
 export function AnalysisPanel() {
-  const m = useSim((s) => s.metrics); const wall = useSim((s) => s.tickMs); void wall; useSim((s) => s.tick); const scen = useAnalysis((s) => s.scenarios); const reach = useAnalysis((s) => s.pointChecks);
+  const m = useSim((s) => s.metrics); const wall = useSim((s) => s.tickMs); void wall; useSim((s) => s.tick); const scen = useAnalysis((s) => s.scenarios); const reach = useAnalysis((s) => s.pointChecks); const progress = useAnalysis((s) => s.scenarioProgress);
   const meta = useStore((s) => s.meta); const settings = useStore((s) => s.settings); const points = useStore((s) => s.points); const programs = useStore((s) => s.programs);
   const [robotScale, setRobotScale] = useState({ A: 1, B: 0.5 }); const [convScale, setConvScale] = useState({ A: 1, B: 1 }); const [cycles, setCycles] = useState(5);
   const lanes: GanttLane[] = useMemo(() => {
@@ -39,7 +39,7 @@ export function AnalysisPanel() {
           {card('Robot hoạt động', m.robot ? `${f(m.robot.utilization * 100, 1)}%` : '—', m.robot ? `bận ${f(m.robot.busy)} s · rảnh ${f(m.robot.idle)} s` : undefined, 'card-robot')}
           {card('Thời gian chờ (hợp)', `${f(m.waits.total)} s`, 'không tính trùng khi nhiều tác vụ chờ cùng lúc')}
           {card('Chờ tín hiệu', `${f(m.waits.byKind.cond ?? 0)} s`, `chờ hành động ${f(m.waits.byKind.action ?? 0)} s`)}
-          {card('Va chạm', String(m.collisions), settings.collisionMode)}
+          {card('Va chạm', String(m.collisions), `trong lần chạy · chế độ ${settings.collisionMode}`, 'card-collisions')}
         </div>
         <div><b>Timeline hoạt động</b> (bấm một đoạn để tới khối tương ứng)<Gantt lanes={lanes} total={m.totalSimTime} onPick={pick} testId="gantt" /></div>
         <div className="grid grid-cols-2 gap-3">
@@ -57,7 +57,7 @@ export function AnalysisPanel() {
           <label className="block">Tốc độ băng tải ×<input className="inp" type="number" step={0.25} min={0.1} max={4} value={convScale[k]} data-testid={`sc-${k}-conv`} onChange={(e) => setConvScale({ ...convScale, [k]: Number(e.target.value) })} /></label>
           <button className="btn mt-1" data-testid={`sc-run-${k}`} disabled={scen.busy || !mainWorkspace()} onClick={() => void runComparison(k, { robot: robotScale[k], conveyor: convScale[k] }, `Kịch bản ${k}`, cycles)}>Chạy {k}</button>
           {scen[k] && <div className="lbl" data-testid={`sc-res-${k}`}>{scen[k]!.state} · chu kỳ TB {f(scen[k]!.metrics.cycles.avg)} s · {scen[k]!.metrics.production.placed} sp · {scen[k]!.wallMs.toFixed(0)} ms thực</div>}</div>)}</div>
-        <label className="lbl">Dừng sau <input className="inp !w-16 inline" type="number" min={1} value={cycles} onChange={(e) => setCycles(Number(e.target.value))} /> chu kỳ</label> {scen.busy && <span>Đang chạy…</span>}
+        <label className="lbl">Dừng sau <input className="inp !w-16 inline" type="number" min={1} value={cycles} onChange={(e) => setCycles(Number(e.target.value))} /> chu kỳ</label> {scen.busy && <><span data-testid="sc-progress">Đang chạy… {progress}</span> <button className="btn" data-testid="sc-cancel" onClick={cancelScenario}>Hủy</button></>}
         {cmp && <table className="w-full mt-1" data-testid="compare-table"><thead><tr className="lbl text-left"><th>Chỉ số</th><th>A</th><th>B</th><th>Δ</th></tr></thead><tbody>{cmp.rows.map((r) => <tr key={r.label}><td>{r.label}</td><td>{f(r.a)}</td><td>{f(r.b)}</td><td className={r.delta !== null && r.delta !== 0 ? (r.delta > 0 ? 'text-amber-400' : 'text-green-400') : ''}>{r.delta === null ? '—' : `${r.delta > 0 ? '+' : ''}${f(r.delta)}${r.deltaPct !== null ? ` (${r.deltaPct > 0 ? '+' : ''}${f(r.deltaPct, 1)}%)` : ''}`} {r.unit}</td></tr>)}</tbody></table>}</div>
       <div className="border-t border-line pt-2"><b>Báo cáo mô phỏng</b> <span className="lbl">(HTML / JSON / CSV; in PDF qua hộp thoại in của trình duyệt)</span>
         <div className="flex gap-1 mt-1 flex-wrap"><button className="btn" data-testid="report-html" onClick={() => download(`${meta.name}-bao-cao.html`, mk(m).html, 'text/html')}><FileText size={12} />HTML</button><button className="btn" data-testid="report-json" onClick={() => download(`${meta.name}-bao-cao.json`, mk(m).json, 'application/json')}><Download size={12} />JSON</button><button className="btn" data-testid="report-csv" onClick={() => download(`${meta.name}-bao-cao.csv`, mk(m).csv, 'text/csv')}><Download size={12} />CSV</button>

@@ -3,9 +3,10 @@ import { Box3, BufferGeometry, Group, Mesh, MeshStandardMaterial, Object3D, Vect
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
+import { ConvexHull } from 'three/examples/jsm/math/ConvexHull.js';
 import { logger, newId, UNIT_SCALE_TO_MM } from '@iss/core';
 import type { AssetRef } from '@iss/project-manager';
-import { actions } from './store';
+import { actions, useStore } from './store';
 
 export const assetBytesKey = (id: string) => `asset:${id}`;
 export const saveAssetBytes = (id: string, b: Uint8Array) => idbSet(assetBytesKey(id), b);
@@ -50,6 +51,21 @@ export function bboxOf(o: Object3D): { min: [number, number, number]; max: [numb
   const b = new Box3().setFromObject(o); const s = new Vector3();
   if (b.isEmpty()) return { min: [0, 0, 0], max: [0, 0, 0] }; b.getSize(s);
   return { min: b.min.toArray() as [number, number, number], max: b.max.toArray() as [number, number, number] };
+}
+
+/** Convex hull vertices of an imported model (mm, Z-up), stored on the asset for the 'hull' collider type. */
+export async function ensureHull(assetId: string): Promise<boolean> {
+  const a = useStore.getState().assets.find((x) => x.id === assetId); if (!a) return false; if (a.hull) return true;
+  const root = await getAssetTemplate(a); if (!root) return false;
+  root.updateMatrixWorld(true); const points: Vector3[] = [];
+  root.traverse((c) => { const pos = (c as Mesh).geometry?.getAttribute('position'); if (!(c as Mesh).isMesh || !pos) return; for (let i = 0; i < pos.count; i++) points.push(new Vector3().fromBufferAttribute(pos, i).applyMatrix4(c.matrixWorld)); });
+  if (points.length < 4) return false;
+  const used = new Set<Vector3>();
+  for (const face of new ConvexHull().setFromPoints(points).faces) { let e = face.edge; do { used.add(e.head().point); e = e.next; } while (e !== face.edge); }
+  if (used.size < 4) return false;
+  const hull = [...used].flatMap((v) => [+v.x.toFixed(3), +v.y.toFixed(3), +v.z.toFixed(3)]);
+  useStore.setState((s) => ({ assets: s.assets.map((x) => (x.id === assetId ? { ...x, hull } : x)), dirty: true }));
+  return true;
 }
 
 export type ImportResult = { ok: true; asset: AssetRef } | { ok: false; error: string };

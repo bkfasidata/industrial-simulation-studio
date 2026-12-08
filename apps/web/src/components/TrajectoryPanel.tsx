@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { MG400_URDF_LIMITS_DEG } from '@iss/kinematics-engine';
 import { useStore, actions } from '../state/store';
 import { robots, useSim, sim } from '../state/sim';
-import { clearTrajectories, dryRun, previewMotion, useAnalysis } from '../state/analysis';
+import { cancelDryRun, clearTrajectories, dryRun, previewMotion, useAnalysis } from '../state/analysis';
 import { LineChart } from './charts';
 
 export function TrajectoryPanel() {
@@ -20,7 +20,8 @@ export function TrajectoryPanel() {
         <button className="btn" data-testid="traj-movej" onClick={() => setMsg(previewMotion(robotId, 'MOVE_J', pid || mine[0]?.id || '') ?? '')}>Xem trước MoveJ</button>
         <button className="btn" data-testid="traj-movel" onClick={() => setMsg(previewMotion(robotId, 'MOVE_L', pid || mine[0]?.id || '') ?? '')}>Xem trước MoveL</button>
         <button className="btn btn-on" data-testid="traj-dry" disabled={a.dryBusy} onClick={() => void dryRun()}>{a.dryBusy ? 'Đang kiểm tra…' : 'Kiểm tra chương trình (dry-run)'}</button>
-        <button className="btn" data-testid="traj-clear" onClick={clearTrajectories}>Xóa quỹ đạo</button></div>
+        <button className="btn" data-testid="traj-clear" onClick={clearTrajectories}>Xóa quỹ đạo</button>
+        {a.dryBusy && <><span className="lbl" data-testid="dry-progress">{a.dryProgress}</span><button className="btn" data-testid="dry-cancel" onClick={cancelDryRun}>Hủy dry-run</button></>}</div>
       <div className="flex gap-3 flex-wrap"><label><input type="checkbox" checked={layers.trajectory} data-testid="traj-layer" onChange={(e) => actions.setLayers({ trajectory: e.target.checked })} /> Hiện lớp quỹ đạo 3D</label><label><input type="checkbox" checked={a.showExecuted} onChange={(e) => useAnalysis.setState({ showExecuted: e.target.checked })} /> Quỹ đạo đã chạy</label><span className="lbl">Xanh dương = MoveJ · cam = MoveL · tím = dry-run · lục = đã chạy · đỏ = có nguy cơ va chạm</span></div>
       {msg && <div className="text-amber-400" data-testid="traj-msg">⚠ {msg}</div>}
       {t && <div data-testid="traj-result"><b>{t.label}</b> — {t.recording.status === 'done' ? 'hợp lệ' : `LỖI: ${t.recording.error ?? t.recording.status}`} · thời gian dự kiến {t.recording.duration.toFixed(2)} s (mô hình, chưa hiệu chỉnh) · {t.hits.length ? <b className="text-red-400" data-testid="traj-hits">{t.hits.length} mẫu có va chạm (đầu tiên tại t={t.hits[0]!.t.toFixed(2)} s)</b> : <span data-testid="traj-hits" className="text-green-400">không phát hiện va chạm ở các mẫu</span>}

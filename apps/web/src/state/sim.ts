@@ -13,8 +13,8 @@ export const registry = new BlockRegistry();
 export const useSim = create<{
   tick: number; runtime: ProgState; runtimeError?: string; paused: boolean; speed: number; simTime: number; progTime: number;
   cycleTime: number | null; cycles: number; snapshot: Snapshot | null; registryVersion: number; pausedAt?: string;
-  collisions: CollisionRecord[]; colliding: string[]; metrics: Metrics | null; engineReady: boolean; physicsStats: { dynamic: number; sleeping: number; stepMs: number } | null; tickMs: number;
-}>(() => ({ tick: 0, runtime: 'idle', paused: false, speed: 1, simTime: 0, progTime: 0, cycleTime: null, cycles: 0, snapshot: null, registryVersion: 0, collisions: [], colliding: [], metrics: null, engineReady: false, physicsStats: null, tickMs: 0 }));
+  collisions: CollisionRecord[]; collisionCounts: { run: number; idle: number }; colliding: string[]; metrics: Metrics | null; engineReady: boolean; physicsStats: { dynamic: number; sleeping: number; stepMs: number } | null; tickMs: number;
+}>(() => ({ tick: 0, runtime: 'idle', paused: false, speed: 1, simTime: 0, progTime: 0, cycleTime: null, cycles: 0, snapshot: null, registryVersion: 0, collisions: [], collisionCounts: { run: 0, idle: 0 }, colliding: [], metrics: null, engineReady: false, physicsStats: null, tickMs: 0 }));
 
 let loopTimes = new Map<string, number>(); let outerBlock: string | null = null;
 export const sim: Simulation = new Simulation((l, m) => logger.log(l, 'sim', m), {
@@ -74,7 +74,7 @@ function captureLiveRobots(objects: ReturnType<typeof useStore.getState>['object
 }
 function inputFromStore(live: boolean) {
   const s = useStore.getState();
-  return { objects: Object.values(live ? captureLiveRobots(s.objects) : s.objects).sort((a, b) => s.order.indexOf(a.id) - s.order.indexOf(b.id)), deviceDefs: s.deviceDefs, points: s.points, connections: s.connections, signalNames: s.signalNames };
+  return { objects: Object.values(live ? captureLiveRobots(s.objects) : s.objects).sort((a, b) => s.order.indexOf(a.id) - s.order.indexOf(b.id)), deviceDefs: s.deviceDefs, points: s.points, connections: s.connections, signalNames: s.signalNames, assets: s.assets };
 }
 export function syncSimWithScene(force = false): void {
   if (running() && !force) { pending = true; return; }
@@ -96,7 +96,7 @@ export function startSceneSync(): void {
   if (subscribed) return; subscribed = true;
   useStore.subscribe((s, p) => {
     if (flushing) return;
-    if (s.objects !== p.objects || s.deviceDefs !== p.deviceDefs || s.order !== p.order) syncSimWithScene();
+    if (s.objects !== p.objects || s.deviceDefs !== p.deviceDefs || s.order !== p.order || s.assets !== p.assets) syncSimWithScene();
     else if (s.points !== p.points || s.connections !== p.connections || s.signalNames !== p.signalNames) syncPointsAndIo();
   });
 }
@@ -160,7 +160,7 @@ let lastUi = 0;
 export function frame(realDt: number): void {
   const t0 = performance.now(); sim.advance(realDt); const tickMs = performance.now() - t0;
   const now = performance.now();
-  if (now - lastUi > 100) { lastUi = now; useSim.setState((s) => ({ tickMs, tick: s.tick + 1, simTime: sim.time, progTime: sim.interp.time, cycles: sim.interp.cycles, snapshot: running() || sim.interp.state === 'completed' || sim.interp.state === 'error' ? sim.interp.snapshot() : null, collisions: sim.collisionLog.slice(-200), colliding: [...sim.workcell.colliding], physicsStats: sim.workcell.physics ? { dynamic: sim.workcell.physics.stats().dynamic, sleeping: sim.workcell.physics.stats().sleeping, stepMs: sim.workcell.physics.lastStepMs } : null, metrics: running() || sim.interp.state === 'completed' ? sim.metrics() : s.metrics })); }
+  if (now - lastUi > 100) { lastUi = now; useSim.setState((s) => ({ tickMs, tick: s.tick + 1, simTime: sim.time, progTime: sim.interp.time, cycles: sim.interp.cycles, snapshot: running() || sim.interp.state === 'completed' || sim.interp.state === 'error' ? sim.interp.snapshot() : null, collisions: sim.collisionLog.slice(-200), collisionCounts: { ...sim.collisionCounts }, colliding: [...sim.workcell.colliding], physicsStats: sim.workcell.physics ? { dynamic: sim.workcell.physics.stats().dynamic, sleeping: sim.workcell.physics.stats().sleeping, stepMs: sim.workcell.physics.lastStepMs } : null, metrics: running() || sim.interp.state === 'completed' || sim.interp.state === 'error' ? sim.metrics() : s.metrics })); }
 }
 
 export const currentInput = () => inputFromStore(false);

@@ -4,6 +4,7 @@ import { Box3 } from 'three';
 import { actions, useStore } from '../state/store';
 import { devices, robots, startManual, useSim } from '../state/sim';
 import { objRefs, worldBox } from './viewApi';
+import { ensureHull } from '../state/assets';
 
 function Num({ v, onChange, step = 1, testid }: { v: number; onChange: (n: number) => void; step?: number; testid?: string }) {
   const [t, setT] = useState<string | null>(null);
@@ -46,10 +47,26 @@ export function PropertiesPanel() {
         <div className="flex flex-wrap gap-1 mt-1">{def.actions.map((a) => <button key={a.id} className="btn" data-testid={`action-${a.id}`} onClick={() => { const e = startManual(o.id, a.id); if (e) alert(e); }}>{a.name}</button>)}<button className="btn" onClick={() => dev.cancel()}>Hủy</button></div>
         {def.actions.some((a) => a.params.some((p) => p.name === 'value')) && <ParamAction id={o.id} def={def} />}</div>}
       {o.kind === 'primitive' && <div className="sec"><label><input type="checkbox" data-testid="prop-product" checked={!!o.product} onChange={() => actions.patch(o.id, { product: o.product ? undefined : { graspable: true } }, 'Đánh dấu sản phẩm')} /> Sản phẩm (gắp được / băng tải vận chuyển / cảm biến phát hiện)</label></div>}
+      {(o.kind === 'asset' || (o.kind === 'primitive' && !o.product)) && <ColliderSettings id={o.id} />}
       {def && o.device && <DeviceParams objId={o.id} def={def} params={o.device.params} />}
       <div className="sec lbl">{void objRefs}{void Box3}Gizmo: dùng thanh công cụ (Move/Rotate/Scale). Phím tắt: W/E/R, Del, Ctrl+Z/Y, Ctrl+D, F.</div>
     </div>
   );
+}
+/** Which simple shape stands for this object in collision checks (visual meshes are never used directly). */
+function ColliderSettings({ id }: { id: string }) {
+  const o = useStore((s) => s.objects[id])!; const show = useStore((s) => s.layers.colliders); const [msg, setMsg] = useState('');
+  const choose = async (type: 'box' | 'hull' | 'none') => {
+    setMsg('');
+    if (type === 'hull' && o.assetId) { setMsg('Đang tính bao lồi…'); if (!(await ensureHull(o.assetId))) { setMsg('Không tính được bao lồi cho mô hình này — giữ hộp bao.'); return; } setMsg(''); }
+    actions.patch(id, { collider: { type } }, 'Đổi collider');
+  };
+  return <div className="sec"><h4>Va chạm</h4>
+    <label className="block mb-1">Collider <select className="inp" data-testid="prop-collider" value={o.collider?.type ?? 'box'} onChange={(e) => void choose(e.target.value as 'box' | 'hull' | 'none')}>
+      <option value="box">{o.kind === 'asset' ? 'Hộp bao (mặc định)' : 'Theo hình cơ bản (mặc định)'}</option>{o.kind === 'asset' && <option value="hull">Bao lồi (convex hull)</option>}<option value="none">Không tham gia va chạm</option></select></label>
+    <label><input type="checkbox" data-testid="prop-show-colliders" checked={show} onChange={(e) => actions.setLayers({ colliders: e.target.checked })} /> Hiện collider trong 3D</label>
+    {o.kind === 'asset' && <div className="lbl">Hộp bao / bao lồi bao cả phần rỗng của mô hình. Với cụm lắp ráp, hãy nhập mỗi component thành một asset.</div>}
+    {msg && <div className="lbl">{msg}</div>}</div>;
 }
 function ParamAction({ id, def }: { id: string; def: import('@iss/device-engine').DeviceDefinition }) {
   const [v, setV] = useState(0);
