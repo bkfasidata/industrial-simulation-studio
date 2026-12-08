@@ -12,3 +12,4 @@ export * from './reachability';
 export * from './physics';
 export * from './analytics';
 export * from './scenario';
+export * from './report';

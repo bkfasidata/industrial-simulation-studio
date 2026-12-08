@@ -46,6 +46,8 @@ export const ProjectSchema = z.object({
   /** Phase 2: multiple programs (one Main, others Subprograms whose functions/tasks/events are merged at compile time). */
   programs: z.array(ProgramRecordSchema).default([]),
   ioConfig: IoConfigSchema.default({ connections: [], signalNames: {} }),
+  /** Phase 3: simulation mode + collision mode are part of the project (design data), runtime state is not. */
+  settings: z.object({ simMode: z.enum(['kinematic', 'physics']).default('kinematic'), collisionMode: z.enum(['disabled', 'warn', 'pause', 'stop']).default('disabled'), robotLimitProfile: z.string().default('urdf-export') }).default({ simMode: 'kinematic', collisionMode: 'disabled', robotLimitProfile: 'urdf-export' }),
   simulation: z.object({ initialJoints: z.record(z.array(z.number())).default({}) }).default({ initialJoints: {} }),
 });
 export type Project = z.infer<typeof ProjectSchema>;

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { BlockRegistry } from '@iss/program-runtime';
 import { createCylinderDefinition } from '@iss/device-engine';
 import { quat } from '@iss/core';
-import { Simulation, SignalBus, Workcell, compileForWorkcell, exampleInput, example1, example2, example3, example4, example5, ALL_EXAMPLES, type ExampleProject, type WorkcellInput } from './index';
+import { Simulation, SignalBus, Workcell, compileForWorkcell, exampleInput, example1, example2, example3, example4, example5, example8, example9, runScenario, ALL_EXAMPLES, type ExampleProject, type WorkcellInput } from './index';
 
 const DT = 1 / 250;
 function loadExample(ex: ExampleProject, opts = {}) {
@@ -140,3 +140,36 @@ describe('Programs from Blockly JSON through the real pipeline', () => {
 });
 
 void quat; void ({} as WorkcellInput);
+
+describe('Phase 3 examples run on the real engine', () => {
+  const ex8 = (c = 2) => example8(c);
+  it('example 6: pose A free, A→B hits the pillar mid-path, C hits the box — block-mapped', async () => {
+    const { example6 } = await import('./examples'); const { initRapier } = await import('./rapier'); await initRapier(); const ex = example6();
+    const m = loadExample(ex); m.sim.setCollisionMode('warn'); m.sim.workcell.collisionEvery = 1; m.sim.load(m.r.program); m.sim.interp.start(); m.sim.runUntil(() => m.sim.interp.state === 'completed' || m.sim.interp.state === 'error', 120, DT);
+    expect(m.sim.interp.state).toBe('completed'); const owners = m.sim.collisionLog.map((c) => [c.a.owner, c.b.owner].sort().join('+')); expect(owners.some((o) => o.includes('ex6_pillar'))).toBe(true); expect(owners.some((o) => o.includes('ex6_box'))).toBe(true);
+    expect(m.sim.collisionLog.every((c) => c.blockId)).toBe(true); const first = m.sim.collisionLog[0]!; expect(first.a.owner === 'ex6_pillar' || first.b.owner === 'ex6_pillar').toBe(true); // the pillar is hit BEFORE the box, during A→B
+    const pre = m.sim.workcell.previewMotion('ex6_robot', { id: 'p', type: 'MOVE_J', target: [-35, 30, 30, 0], speedPercent: 50 })!; void pre;
+  });
+  it.each([['kinematic' as const], ['physics' as const]])('example 8 completes in %s mode and every product ends in the tray', async (mode) => {
+    const { initRapier } = await import('./rapier'); await initRapier(); const ex = ex8(3); const logs: string[] = []; const sim = new Simulation((l, m) => logs.push(`${l}:${m}`)); sim.workcell.mode = mode; sim.build(exampleInput(ex));
+    const r = compileForWorkcell(ex.workspace, sim.workcell, new BlockRegistry()); expect(r.diagnostics.filter((d) => d.severity === 'error')).toEqual([]); sim.load(r.program); sim.interp.start(); sim.runUntil(() => sim.interp.state === 'completed' || sim.interp.state === 'error', 400, DT);
+    expect(sim.interp.state, JSON.stringify(sim.interp.error)).toBe('completed'); const ps = [...sim.workcell.objects.objects.values()].filter((o) => o.id.includes('#p')); expect(ps).toHaveLength(3);
+    for (const p of ps) { expect(p.pos[1]).toBeGreaterThan(130); expect(p.pos[1]).toBeLessThan(250); expect(p.owner.kind).toBe('free'); if (mode === 'physics') { expect(p.pos[2]).toBeGreaterThan(103); expect(p.pos[2]).toBeLessThan(108); } } // physics: dropped 20 mm and rests on the tray top (90 + 15)
+    expect(logs.filter((l) => l.startsWith('error:'))).toEqual([]);
+  }, 120000);
+  it('example 8 physics: repeated runs are consistent (same machine), and Reset restores everything', async () => {
+    const { initRapier } = await import('./rapier'); await initRapier(); const ex = ex8(2); const fp = () => { const sim = new Simulation(); sim.workcell.mode = 'physics'; sim.build(exampleInput(ex)); const r = compileForWorkcell(ex.workspace, sim.workcell, new BlockRegistry()); sim.load(r.program); sim.interp.start(); sim.runUntil(() => sim.interp.state === 'completed', 300, DT); return { sim, s: JSON.stringify([...sim.workcell.objects.objects.values()].map((o) => o.pos.map((v) => Number(v.toFixed(2))))) }; };
+    const a = fp(), b = fp(); expect(a.s).toBe(b.s); a.sim.reset(); expect(a.sim.workcell.objects.objects.size).toBe(0); expect(a.sim.workcell.robots.get('ex8_robot')!.mc.joints).toEqual([0, 0, 0, 0]); expect(a.sim.workcell.physics!.stats().dynamic).toBe(0);
+  }, 120000);
+  it('example 9: comparison scenarios (robot 100% vs 50%) give different cycle times and the same product count', async () => {
+    const ex = example9(4); const [s1, s2] = ex.scenarios!.map((s) => runScenario({ name: s.name, input: exampleInput(ex), workspace: ex.workspace, robotSpeedScale: s.robotSpeedScale, conveyorSpeedScale: s.conveyorSpeedScale, maxSimSeconds: 600 }));
+    expect(s1!.state).toBe('completed'); expect(s2!.metrics.cycles.avg!).toBeGreaterThan(s1!.metrics.cycles.avg!); expect(s1!.metrics.production.placed).toBe(4); expect(s2!.metrics.production.placed).toBe(4);
+  });
+  it('example 7: the five representative points are classified into five different statuses', async () => {
+    const { example7 } = await import('./examples'); const { initRapier } = await import('./rapier'); await initRapier(); const { classifyPose } = await import('./reachability'); const { CollisionEngine, G, allowMg400Adjacency, mg400ColliderSpecs } = await import('./collision'); const { mat4 } = await import('@iss/core'); const { MG400_URDF_LIMITS_DEG } = await import('@iss/kinematics-engine');
+    const ex = example7(); const e = new CollisionEngine(); mg400ColliderSpecs('R').forEach((c) => e.add(c)); allowMg400Adjacency(e, 'R'); const ob = ex.objects.find((o) => o.id === 'ex7_obst')!; e.add({ id: 'ob', owner: 'ob', link: 'b', name: 'ob', shape: { kind: 'box', size: [120, 120, 100] }, group: G.STATIC, mask: 0xffff });
+    const col = { engine: e, robotId: 'R', base: mat4.identity(), env: new Map([['ob', mat4.fromTranslation(ob.position)]]) }; const tool = { x: 0, y: 0, z: -85 };
+    const st = Object.fromEntries(ex.points.map((p) => [p.id, classifyPose({ x: p.cartesian[0]!, y: p.cartesian[1]!, z: p.cartesian[2]!, r: p.cartesian[3]! }, { tool, collision: col, limits: MG400_URDF_LIMITS_DEG }).status]));
+    expect(st).toMatchObject({ ex7_ok: 'ok', ex7_far: 'unreachable', ex7_lim: 'near-limit', ex7_low: 'limit-violation', ex7_blk: 'collision' });
+  });
+});
