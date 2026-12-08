@@ -24,9 +24,9 @@ export function RobotView({ id }: { id: string }) {
   useEffect(() => {
     let dead = false;
     const mgr = new LoadingManager(); const loader = new URDFLoader(mgr);
-    loader.packages = { mg400_description: '/robots/mg400' };
+    loader.packages = { mg400_description: `${import.meta.env.BASE_URL}robots/mg400` };
     loader.loadMeshCb = (path, _m, done) => { loadGeo(path).then((g) => done(new Mesh(g, mat)), (e) => { logger.error('robot', `Không tải được mesh ${path}: ${e}`); done(new Object3D()); }); };
-    loader.load('/robots/mg400/mg400_description.urdf', (r) => { if (!dead) { r.scale.setScalar(1000); setRobot(r); } }, undefined, (e) => logger.error('robot', `Không tải được URDF MG400: ${e}`));
+    loader.load(`${import.meta.env.BASE_URL}robots/mg400/mg400_description.urdf`, (r) => { if (!dead) { r.scale.setScalar(1000); setRobot(r); } }, undefined, (e) => logger.error('robot', `Không tải được URDF MG400: ${e}`));
     return () => { dead = true; };
   }, []);
   useFrame(() => {
