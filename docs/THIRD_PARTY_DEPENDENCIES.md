@@ -19,3 +19,10 @@ Giấy phép và phiên bản lấy từ `package.json` thực tế đã cài (2
 - three-mesh-bvh: chưa cần (không có va chạm/raycast nặng). Pinocchio/MuJoCo: IK giải tích MG400 đủ; sẽ xét cho robot nhiều khớp tổng quát (Phase 2).
 - Rapier: vật lý ngoài phạm vi Phase 1. OpenCascade.js: STEP/IGES để Phase 2. Monaco: chưa có text editor.
 - Dobot TCP/IP SDK, RoboStation (robot-digital-twin-simulator): **chưa được kiểm tra mã nguồn/giấy phép chi tiết trong phiên này** — chưa khẳng định khả năng tái sử dụng; việc cần làm đầu Phase 2.
+
+## Phase 2
+| Thành phần | Phiên bản | Giấy phép | Dùng cho |
+|---|---|---|---|
+| @blockly/plugin-workspace-search | 9.1.10 | Apache-2.0 | Tìm block trong workspace (v9 ↔ Blockly 11) |
+| blockly (mở rộng) | 11.2.2 | Apache-2.0 | Custom blocks, dynamic toolbox, procedures, variables, serialization, context menu, locale `vi` |
+Không dùng trong Phase 2: Monaco (IR xem bằng JSON thuần), 4diac-forte, Beremiz (chưa đọc mã/giấy phép), PLC runtime.

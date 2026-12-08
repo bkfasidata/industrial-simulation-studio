@@ -20,3 +20,6 @@ Lỗi thật do test phát hiện và đã sửa: `FrameGraph.upsert` để lạ
 1 robot MG400 (≈ 75k tam giác STL) + 30 hộp: **≈ 144 FPS** (rAF 5 s, headless Edge, Intel UHD), JS heap ≈ 54 MB, 73 geometry. FPS có thể bị giới hạn bởi tần số quét màn hình. Chưa đo: nhiều robot, scene lớn, rò rỉ bộ nhớ qua chu kỳ dài, GPU memory.
 ## Chưa kiểm thử
 Light Mode (chỉ bật được, chưa kiểm tra mắt), mất WebGL context (đã code xử lý, chưa mô phỏng), import GLB/OBJ (mới test STL), kéo gizmo bằng chuột (test e2e dùng nhập số), Autosave khi đóng tab, tương thích Chrome/Firefox.
+
+# Phase 2 (2026-12-08)
+Unit/integration: **141 test / 10 file đạt**. E2E (Edge): **13 đạt** (A, B, C, D, perf + P1–P8). 100 chu kỳ headless: 705,8 s mô phỏng, 7,06 s/chu kỳ, 4,5 s thực, fingerprint hai lần chạy giống hệt. FPS ≈ 142 (1 robot + 30 hộp). Chi tiết: PHASE_2_FINAL_REPORT.md §7–§8.

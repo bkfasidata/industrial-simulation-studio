@@ -27,3 +27,10 @@ Engine không import React/three (three chỉ dùng trong test làm tham chiếu
 - Thay đổi so với đề xuất: không dùng Tailwind-only styling cho dock (dùng CSS biến); gizmo trục thay ViewCube.
 ## Ranh giới Phase 2/3 (chỉ là interface)
 `ActionDispatcher` (runtime ↔ thiết bị), `DeviceBehaviorFactory` + `DeviceRegistry.registerAdapter` (thiết bị mới/adapter), `FrameGraph` (hệ tọa độ), `MIGRATIONS` (schema dự án).
+
+## Phase 2 (bổ sung)
+| Tầng | Package |
+|---|---|
+| IR v2, Interpreter (task/call stack/debugger), Compiler (Blockly JSON → IR + validation), Block Registry | program-runtime |
+| Virtual I/O Bus, SimDevice (Robot/Cylinder/Gripper/Conveyor/Sensor/Source), Object Interaction, Workcell, Simulation, ví dụ | simulation-engine |
+Luồng: `Blockly → compileProgramSet → IR v2 → Interpreter → Workcell.host → SimDevice → 3D`. Thứ tự một bước 250 Hz: thiết bị → bus.propagate → interpreter → bus.propagate. Chi tiết: PHASE_2_FINAL_REPORT.md §5.

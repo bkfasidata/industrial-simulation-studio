@@ -19,3 +19,10 @@ Các package Phase 2/3 (scene-engine, asset-manager, block-editor, simulation-en
 
 ## Tài liệu
 ARCHITECTURE · THIRD_PARTY_DEPENDENCIES · DEVICE_SCHEMA · DEVICE_BUILDER_GUIDE · MODEL_IMPORT_GUIDE · KINEMATICS_VALIDATION · PROGRAM_IR_SPEC · TEST_REPORT · KNOWN_LIMITATIONS · PHASE_1_FINAL_REPORT · PHASE_2_ROADMAP (trong `docs/`).
+
+## Phase 2 — Industrial Block Programming & Simulation Engine
+Dự án → **Ví dụ có sẵn** → mở "5 — Workcell công nghiệp hoàn chỉnh" → tab **Lập trình** → Run. Chi tiết, kiến trúc, kết quả kiểm thử và giới hạn: [docs/PHASE_2_FINAL_REPORT.md](docs/PHASE_2_FINAL_REPORT.md).
+Package mới: `simulation-engine` (Virtual I/O Bus, thiết bị, Object Interaction, Workcell, ví dụ). `program-runtime` có IR v2, Interpreter, Compiler, Block Registry.
+```powershell
+pnpm test    # 141 test, gồm chạy 100 chu kỳ workcell headless
+```

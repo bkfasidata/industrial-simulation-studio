@@ -7,3 +7,6 @@
 **Hiệu năng**: chưa dùng Web Worker/instancing/lazy-load theo khung nhìn; template asset được cache vĩnh viễn trong phiên; chưa kiểm tra rò rỉ GPU.
 **Lập trình**: 6 khối; chưa có I/O ảo, debugger, song song; Reset đưa robot về tư thế lúc bấm Run gần nhất (không phải “tư thế ban đầu của dự án”).
 **Khác**: chỉ kiểm thử Edge; Light Mode chưa rà soát; dự án phải đặt ở đường dẫn Windows ngắn.
+
+## Phase 2
+Xem PHASE_2_FINAL_REPORT.md §4 (block chưa có) và §9 (giới hạn). Tóm tắt: tương tác vật thể chỉ động học; vùng làm việc MG400 bị giới hạn bởi giới hạn khớp URDF chưa xác minh; adapter thiết bị mới cần 1 dòng trong `Workcell.build`; chưa e2e nút bố cục, Light Mode, Chrome/Firefox; thiếu SetUserFrame/MoveArc/Transform Position/Set Device Parameter.
