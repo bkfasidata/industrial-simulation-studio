@@ -1,8 +1,9 @@
-import { mat4, type Mat4, type Vec3 } from '@iss/core';
+import { mat4, quat, type Mat4, type Vec3 } from '@iss/core';
 import { dataDrivenBehavior, type DeviceBehavior, type DeviceDefinition } from '@iss/device-engine';
 import { MotionController, createMg400Solver, type RobotSolver } from '@iss/motion-engine';
 import type { Value } from '@iss/program-runtime';
 import type { ObjectWorld } from './objects';
+import { G, mg400ColliderPoses, mg400ColliderSpecs, type Collider } from './collision';
 import type { SignalBus } from './signals';
 
 export type ActStatus = 'accepted' | 'running' | 'completed' | 'cancelled' | 'failed';
@@ -29,6 +30,9 @@ export interface SimDevice {
   getState(key: string): Value | undefined;
   reset(): void;
   resolvedJoints(): Record<string, number>;
+  /** Optional collision geometry (explicit simple colliders) and its CURRENT world poses. */
+  colliders?(): Collider[];
+  colliderPoses?(cx: SimContext): Map<string, Mat4>;
 }
 const done = (): ActionState => ({ status: 'completed' });
 const ok = (act: ActionState): StartResult => ({ ok: true, act });
@@ -65,6 +69,25 @@ export class JointDevice implements SimDevice {
   isIdle(): boolean { return !this.b.busy(); }
   getState(key: string): Value | undefined { if (key === 'moving') return this.b.busy(); const j = this.b.resolvedJoints()[key]; return j; }
   reset(): void { this.cancel(); for (const k of Object.keys(this.b.state.joints)) this.b.state.joints[k] = this.def.initialState.joints[k] ?? 0; }
+  /** Primitive-box parts become box colliders (CAD meshes never do by default). Poses follow the joint chain exactly like the renderer. */
+  colliders(): Collider[] {
+    const group = this.def.type === 'gripper' ? G.TOOL : G.DEVICE;
+    return this.def.parts.filter((p) => p.model.kind === 'primitive').map((p) => ({ id: `${this.id}#${p.id}`, owner: this.id, link: p.id, name: p.name, shape: { kind: 'box' as const, size: (p.model as { size: Vec3 }).size }, group, mask: G.STATIC | G.ROBOT | G.DEVICE | G.TOOL }));
+  }
+  protected rootMatrix(cx: SimContext): Mat4 { return cx.worldMatrix(this.id); }
+  colliderPoses(cx: SimContext): Map<string, Mat4> {
+    const out = new Map<string, Mat4>(); const vals = this.b.resolvedJoints(); const root = this.rootMatrix(cx);
+    const jointType = (id: string): string => { const j = this.def.joints.find((x) => x.id === id)!; return j.type === 'mimic' && j.mimic ? jointType(j.mimic.jointId) : j.type; };
+    const walk = (partId: string, parent: Mat4) => {
+      const p = this.def.parts.find((x) => x.id === partId)!; let m = parent; const j = this.def.joints.find((x) => x.childPartId === partId);
+      if (j) { const ax = j.axis; const v = vals[j.id] ?? 0; let t: Vec3 = [...j.origin.position]; const q = j.origin.rotation; const t0 = jointType(j.id);
+        let jm = mat4.compose(t, q); if (t0 === 'prismatic') { const l = Math.hypot(...ax) || 1; jm = mat4.multiply(jm, mat4.fromTranslation([ax[0] / l * v, ax[1] / l * v, ax[2] / l * v])); } else if (t0 === 'revolute' || t0 === 'continuous') jm = mat4.multiply(jm, mat4.fromQuat(quat.fromAxisAngleRad(ax, (v * Math.PI) / 180))); m = mat4.multiply(parent, jm); }
+      out.set(`${this.id}#${p.id}`, mat4.multiply(m, mat4.compose(p.local.position, p.local.rotation)));
+      for (const c of this.def.parts.filter((x) => x.parentId === partId)) walk(c.id, m);
+    };
+    for (const r of this.def.parts.filter((x) => !x.parentId)) walk(r.id, root);
+    return out;
+  }
 }
 
 export class CylinderDevice extends JointDevice {
@@ -104,6 +127,8 @@ export class GripperDevice extends JointDevice {
   override readonly phase = 1;
   private pendingGrasp = false;
   private tipCache: { tip: Vec3; yaw: number } | null = null;
+  /** A mounted gripper rides on the robot: its frame is the robot TCP (position + flange yaw), not the static scene transform. */
+  protected override rootMatrix(cx: SimContext): Mat4 { const r = cx.robot(this.mountId()); if (!r) return cx.worldMatrix(this.id); const w = r.tcpWorld(cx); return mat4.compose(w.pos, quat.fromAxisAngleRad([0, 0, 1], w.yaw)); }
   private get vacuum(): boolean { return this.def.parameters.vacuum === true; }
   private mountId(): string { return String(this.def.parameters.mountRobot ?? ''); }
   setMount(robotObjectId: string): void { this.def.parameters.mountRobot = robotObjectId; }
@@ -188,6 +213,8 @@ export class ConveyorDevice implements SimDevice {
       o.pos = [o.pos[0] + fx * dx, o.pos[1] + fy * dx, o.pos[2]];
     }
   }
+  colliders(): Collider[] { return [{ id: `${this.id}#belt`, owner: this.id, link: 'belt', name: 'Băng tải', shape: { kind: 'box', size: [P(this.def, 'length', 600), P(this.def, 'width', 120), P(this.def, 'height', 80)] }, group: G.DEVICE, mask: G.STATIC | G.ROBOT | G.DEVICE | G.TOOL }]; }
+  colliderPoses(cx: SimContext): Map<string, Mat4> { return new Map([[`${this.id}#belt`, mat4.multiply(cx.worldMatrix(this.id), mat4.fromTranslation([0, 0, P(this.def, 'height', 80) / 2]))]]); }
   cancel(): void { /* instant actions */ }
   isIdle(): boolean { return true; }
   getState(key: string): Value | undefined { switch (key) { case 'running': return this.running; case 'speed': return this.speed; case 'direction': return this.direction; case 'count': return this.carried; } return undefined; }
@@ -220,9 +247,11 @@ const toJ = (v: Value | undefined): number[] | null => (v && typeof v === 'objec
 export class RobotDevice implements SimDevice {
   readonly phase = 0; readonly state = { joints: {} as Record<string, number> };
   mc: MotionController; solver: RobotSolver; initial: number[]; speed = 50; acc = 100; tool: Vec3 = [0, 0, 0]; private seq = 0; private acts: { id: string; act: ActionState }[] = [];
-  constructor(readonly id: string, readonly name: string, readonly def: DeviceDefinition, initial: number[] = [0, 0, 0, 0]) {
-    this.initial = [...initial]; this.solver = createMg400Solver(); this.mc = new MotionController(this.solver, initial);
+  constructor(readonly id: string, readonly name: string, readonly def: DeviceDefinition, initial: number[] = [0, 0, 0, 0], tool?: Vec3) {
+    this.initial = [...initial]; if (tool) this.tool = [...tool]; this.initialTool = [...this.tool]; this.solver = this.makeSolver(); this.mc = new MotionController(this.solver, initial);
   }
+  private initialTool: Vec3 = [0, 0, 0];
+  private makeSolver(): RobotSolver { return createMg400Solver({ x: this.tool[0], y: this.tool[1], z: this.tool[2] }); }
   resolvedJoints() { return {}; }
   tcpWorld(cx: SimContext): { pos: Vec3; yaw: number } {
     const M = cx.worldMatrix(this.id), p = this.mc.tcp;
@@ -259,7 +288,7 @@ export class RobotDevice implements SimDevice {
       case 'setTool': {
         const t = [args.x, args.y, args.z]; if (t.some((x) => typeof x !== 'number')) return fail('Tool offset phải là số');
         if (this.mc.busy) return fail('Không đổi Tool khi robot đang chuyển động');
-        this.tool = t as Vec3; this.solver = createMg400Solver({ x: this.tool[0], y: this.tool[1], z: this.tool[2] }); this.mc = new MotionController(this.solver, this.mc.joints); return ok(done());
+        this.tool = t as Vec3; this.solver = this.makeSolver(); this.mc = new MotionController(this.solver, this.mc.joints); return ok(done());
       }
     }
     return fail(`Robot không có hành động "${action}"`);
@@ -279,7 +308,9 @@ export class RobotDevice implements SimDevice {
     switch (key) { case 'busy': return this.mc.busy; case 'j1': return j[0]; case 'j2': return j[1]; case 'j3': return j[2]; case 'j4': return j[3]; case 'x': return p[0]; case 'y': return p[1]; case 'z': return p[2]; case 'r': return p[3]; }
     return undefined;
   }
-  reset(): void { this.cancel(); this.tool = [0, 0, 0]; this.solver = createMg400Solver(); this.mc = new MotionController(this.solver, this.initial); this.speed = 50; this.acc = 100; }
+  reset(): void { this.cancel(); this.tool = [...this.initialTool]; this.solver = this.makeSolver(); this.mc = new MotionController(this.solver, this.initial); this.speed = 50; this.acc = 100; }
+  colliders(): Collider[] { return mg400ColliderSpecs(this.id); }
+  colliderPoses(cx: SimContext): Map<string, Mat4> { const j = this.mc.joints; return mg400ColliderPoses(this.id, { j1: j[0]!, j2: j[1]!, j3: j[2]!, j4: j[3]! }, cx.worldMatrix(this.id)); }
   setInitial(j: number[]): void { this.initial = [...j]; this.mc.setJoints(j); }
 }
 

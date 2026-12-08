@@ -163,3 +163,23 @@ export class SimulationClock {
     return n;
   }
 }
+
+export interface MotionSample { t: number; joints: number[]; tcp: number[]; tcpSpeed: number; jointSpeed: number[]; tcpAcc: number }
+export interface MotionRecording { samples: MotionSample[]; duration: number; status: MotionStatus; error?: string }
+/**
+ * Trajectory analysis: run the REAL MotionController on a scratch copy and record the time series.
+ * Because it is the same code as live execution, the preview equals what will be executed (same limits, same profile).
+ */
+export function recordMotion(solver: RobotSolver, start: number[], cmd: MotionCmd, opts: { dt?: number; every?: number; limits?: MotionLimits; maxSeconds?: number } = {}): MotionRecording {
+  const dt = opts.dt ?? 0.004, every = opts.every ?? 5; const mc = new MotionController(solver, start, opts.limits ?? DEFAULT_LIMITS);
+  mc.enqueue(cmd); const samples: MotionSample[] = []; let prev: MotionSample | null = null; let n = 0; const max = Math.round((opts.maxSeconds ?? 120) / dt);
+  const push = (t: number) => {
+    const j = [...mc.joints], p = mc.tcp; let tcpSpeed = 0, tcpAcc = 0; let js = j.map(() => 0);
+    if (prev) { const h = t - prev.t; if (h > 0) { tcpSpeed = Math.hypot(p[0]! - prev.tcp[0]!, p[1]! - prev.tcp[1]!, p[2]! - prev.tcp[2]!) / h; js = j.map((v, i) => (v - prev!.joints[i]!) / h); tcpAcc = (tcpSpeed - prev.tcpSpeed) / h; } }
+    const s: MotionSample = { t, joints: j, tcp: [...p], tcpSpeed, jointSpeed: js, tcpAcc }; samples.push(s); prev = s;
+  };
+  push(0);
+  while (mc.busy && n < max) { mc.step(dt); n++; if (n % every === 0 || !mc.busy) push(n * dt); }
+  const rec = mc.status(cmd.id);
+  return { samples, duration: n * dt, status: rec?.status ?? 'error', error: rec?.error };
+}

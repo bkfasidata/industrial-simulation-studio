@@ -5,3 +5,6 @@ export * from './workcell';
 export * from './simulation';
 export * from './context';
 export * from './examples';
+export * from './rapier';
+export * from './collision';
+export * from './adapters';

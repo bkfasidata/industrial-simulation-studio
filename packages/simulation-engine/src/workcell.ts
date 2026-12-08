@@ -2,7 +2,11 @@ import { mat4, quat, type Mat4, type Vec3 } from '@iss/core';
 import { MG400_DEFINITION, type DeviceDefinition } from '@iss/device-engine';
 import type { ActionStatus, ProgramHost, Value } from '@iss/program-runtime';
 import type { SceneObjectData, TeachingPoint } from '@iss/project-manager';
-import { ConveyorDevice, CylinderDevice, GripperDevice, JointDevice, RobotDevice, SensorDevice, SourceDevice, type ActionState, type SimContext, type SimDevice } from './devices';
+import { GripperDevice, RobotDevice, type ActionState, type SimContext, type SimDevice } from './devices';
+import { CollisionEngine, G, allowMg400Adjacency, type CollisionHit, type CollisionMode } from './collision';
+import { defaultAdapters, type DeviceAdapterRegistry } from './adapters';
+import { recordMotion, type MotionCmd, type MotionRecording } from '@iss/motion-engine';
+import { mg400ColliderPoses } from './collision';
 import { ObjectWorld } from './objects';
 import { SignalBus } from './signals';
 
@@ -35,10 +39,18 @@ export class Workcell {
   private acts = new Map<string, ActionInfo>();
   private hn = 0;
   private names = new Map<string, string>();
+  /** Device Adapter Registry used by build(); replace to extend without touching this class. */
+  adapters: DeviceAdapterRegistry = defaultAdapters;
+  // ----- collision -----
+  collision = new CollisionEngine(); collisionMode: CollisionMode = 'disabled'; collisionEvery = 4;
+  private colTick = 0; private activePairs = new Set<string>(); private newHits: CollisionHit[] = []; private staticPoses = new Map<string, Mat4>();
+  /** Owners currently in collision (renderer paints them red). */
+  colliding = new Set<string>(); lastHits: CollisionHit[] = [];
 
   // ---------- build ----------
   build(input: WorkcellInput): void {
     this.input = input; this.bus = new SignalBus(); this.objects = new ObjectWorld(); this.devices = new Map(); this.acts.clear(); this.mats.clear(); this.names.clear();
+    this.collision = new CollisionEngine(); this.staticPoses = new Map(); this.activePairs.clear(); this.newHits = []; this.colliding = new Set(); this.lastHits = []; this.colTick = 0;
     const byId = new Map(input.objects.map((o) => [o.id, o]));
     for (const o of input.objects) this.names.set(o.id, o.name);
     const defOf = (id: string): DeviceDefinition | undefined => (id === MG400_DEF_ID ? MG400_DEFINITION : input.deviceDefs.find((d) => d.id === id));
@@ -48,14 +60,7 @@ export class Workcell {
       const base = defOf(o.device.definitionId);
       if (!base) { this.log('warn', `Thiết bị "${o.name}" thiếu định nghĩa ${o.device.definitionId}`); continue; }
       const def: DeviceDefinition = { ...base, parameters: { ...base.parameters, ...(o.device.params ?? {}) } };
-      const adapter = def.behavior.adapter; let d: SimDevice;
-      if (adapter === 'robot-4axis') d = new RobotDevice(o.id, o.name, def, o.device.robotJoints ?? [0, 0, 0, 0]);
-      else if (adapter === 'cylinder') d = new CylinderDevice(o.id, o.name, def, o.device.jointValues);
-      else if (adapter === 'gripper') d = new GripperDevice(o.id, o.name, def, o.device.jointValues);
-      else if (adapter === 'conveyor') d = new ConveyorDevice(o.id, o.name, def);
-      else if (adapter === 'sensor') d = new SensorDevice(o.id, o.name, def);
-      else if (adapter === 'source') d = new SourceDevice(o.id, o.name, def);
-      else d = new JointDevice(o.id, o.name, def, o.device.jointValues);
+      const d = this.adapters.create({ id: o.id, name: o.name, def, obj: o });
       this.devices.set(o.id, d);
       for (const [list, dir] of [[def.inputSignals, 'in'], [def.outputSignals, 'out']] as const) for (const s of list) {
         const id = `${o.id}.${s.id}`;
@@ -65,10 +70,52 @@ export class Workcell {
     // auto-mount grippers on a robot when none is configured
     const firstRobot = [...this.devices.values()].find((d) => d instanceof RobotDevice);
     for (const d of this.devices.values()) if (d instanceof GripperDevice && !d.def.parameters.mountRobot && firstRobot) d.setMount(firstRobot.id);
+    this.registerColliders(input);
     for (const c of input.connections ?? []) { const r = this.bus.connect(c.from, c.to); if (!r.ok) this.log('warn', `Bỏ qua kết nối ${c.from} → ${c.to}: ${r.error}`); }
     void byId;
   }
   reset(): void { this.build(this.input); }
+
+  // ---------- collision ----------
+  private registerColliders(input: WorkcellInput): void {
+    const e = this.collision;
+    for (const d of this.devices.values()) { d.colliders?.().forEach((c) => e.add(c)); if (d instanceof RobotDevice) allowMg400Adjacency(e, d.id); }
+    for (const g of this.devices.values()) if (g instanceof GripperDevice) for (const r of this.robots.keys()) e.allowOwners(g.id, r); // the gripper is bolted to the flange
+    for (const o of input.objects) {
+      if (o.kind === 'device' || !o.primitive) continue; const s = o.scale; const z = o.primitive.size;
+      const shape = o.product ? { kind: 'box' as const, size: [...(this.objects.objects.get(o.id)?.size ?? [50, 50, 50])] as Vec3 } : o.primitive.shape === 'box' ? { kind: 'box' as const, size: [(z[0] ?? 100) * s[0], (z[1] ?? 100) * s[1], (z[2] ?? 100) * s[2]] as Vec3 } : o.primitive.shape === 'sphere' ? { kind: 'sphere' as const, r: (z[0] ?? 50) * s[0] } : o.primitive.shape === 'cylinder' ? { kind: 'cylinder' as const, r: (z[0] ?? 50) * s[0], h: (z[1] ?? 100) * s[2] } : null;
+      if (!shape) continue;
+      e.add({ id: o.id, owner: o.id, link: 'body', name: o.name, shape, group: o.product ? G.PRODUCT : G.STATIC, mask: o.product ? G.STATIC | G.ROBOT : 0xffff });
+      if (!o.product) this.staticPoses.set(o.id, mat4.multiply(this.worldMatrix(o.id), o.primitive.shape === 'cylinder' ? mat4.identity() : mat4.identity()));
+    }
+  }
+  /** Poses of every collider for the CURRENT state (static + devices + products). */
+  collisionPoses(): Map<string, Mat4> {
+    const m = new Map(this.staticPoses);
+    for (const d of this.devices.values()) d.colliderPoses?.(this.cx).forEach((v, k) => m.set(k, v));
+    for (const o of this.objects.objects.values()) if (this.collision.has(o.id)) m.set(o.id, mat4.compose(o.pos, quat.fromAxisAngleRad([0, 0, 1], o.yaw)));
+    return m;
+  }
+  private runCollisionCheck(): void {
+    if (this.collisionMode === 'disabled') { if (this.colliding.size) { this.colliding = new Set(); this.lastHits = []; this.activePairs.clear(); } return; }
+    if (++this.colTick % this.collisionEvery !== 0) return;
+    const hits = this.collision.check(this.collisionPoses()); const now = new Set<string>(); this.colliding = new Set();
+    for (const h of hits) { const k = h.a.id < h.b.id ? `${h.a.id}|${h.b.id}` : `${h.b.id}|${h.a.id}`; now.add(k); this.colliding.add(h.a.owner); this.colliding.add(h.b.owner); if (!this.activePairs.has(k)) this.newHits.push(h); }
+    this.activePairs = now; this.lastHits = hits;
+  }
+  takeNewCollisions(): CollisionHit[] { const h = this.newHits; this.newHits = []; return h; }
+  /** Which task/action is currently driving this robot (for collision → block mapping). */
+  activeMotion(robotId: string): { task: string; action: string; handle: string } | null { for (const a of this.acts.values()) if (a.device === robotId && a.act.status === 'running') return { task: a.task, action: a.action, handle: a.handle }; return null; }
+  /**
+   * Pre-execution check of ONE motion: records the real MotionController trajectory and tests every sample against the current environment.
+   * Discrete sampling (≈ every 20 ms of motion): a thin obstacle crossed between two samples can be missed.
+   */
+  previewMotion(robotId: string, cmd: MotionCmd): { recording: MotionRecording; hits: { sampleIndex: number; t: number; hits: CollisionHit[] }[]; firstHitTime: number | null } | null {
+    const r = this.cx.robot(robotId); if (!r) return null; const rec = recordMotion(r.solver, r.mc.joints, cmd, { dt: 0.004, every: 5 });
+    const env = this.collisionPoses(); const out: { sampleIndex: number; t: number; hits: CollisionHit[] }[] = []; const M = this.worldMatrix(robotId);
+    rec.samples.forEach((s, i) => { const poses = new Map(env); mg400ColliderPoses(robotId, { j1: s.joints[0]!, j2: s.joints[1]!, j3: s.joints[2]!, j4: s.joints[3]! }, M).forEach((v, k) => poses.set(k, v)); const h = this.collision.check(poses, { only: (c) => c.owner === robotId }); if (h.length) out.push({ sampleIndex: i, t: s.t, hits: h }); });
+    return { recording: rec, hits: out, firstHitTime: out[0]?.t ?? null };
+  }
 
   // ---------- context ----------
   readonly cx: SimContext;
@@ -103,7 +150,7 @@ export class Workcell {
     this.bus.step(dt);
     const order = [...this.devices.values()].sort((a, b) => a.phase - b.phase);
     for (const d of order) d.step(dt, this.cx);
-    this.bus.propagate();
+    this.bus.propagate(); this.runCollisionCheck();
     if (this.acts.size > 600) for (const [h, a] of this.acts) if (a.act.status !== 'running' && a.act.status !== 'accepted') this.acts.delete(h);
   }
 

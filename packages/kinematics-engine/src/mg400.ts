@@ -159,3 +159,18 @@ function dist(s: IkSolution, ref?: Joints4): number {
 function normalizeDeg(a: number): number {
   return rad2deg(normalizeAngleRad(deg2rad(a)));
 }
+
+/** Key points of the planar chain in the ROBOT BASE frame (mm) plus the link direction vectors; used for collision geometry. */
+export function linkPoints(j: Joints4): { A: [number, number, number]; B: [number, number, number]; C: [number, number, number]; D: [number, number, number]; q1: number; upper: [number, number]; fore: [number, number] } {
+  const q1 = deg2rad(j.j1), q2 = deg2rad(j.j2), q3 = deg2rad(j.j3);
+  const P = (x: number, z: number): [number, number, number] => [MG400.j1Origin[0] + x * Math.cos(q1), x * Math.sin(q1), MG400.j1Origin[2] + z];
+  const u = ry(MG400.upper[0], MG400.upper[1], q2), f = ry(MG400.fore[0], MG400.fore[1], q3);
+  const a: [number, number] = [MG400.j2[0], MG400.j2[1]], b: [number, number] = [a[0] + u[0], a[1] + u[1]], c: [number, number] = [b[0] + f[0], b[1] + f[1]], d: [number, number] = [c[0] + MG400.wrist[0], c[1] + MG400.wrist[1]];
+  const un = Math.hypot(...u), fn = Math.hypot(...f);
+  return { A: P(...a), B: P(...b), C: P(...c), D: P(...d), q1, upper: [u[0] / un, u[1] / un], fore: [f[0] / fn, f[1] / fn] };
+}
+/**
+ * Flange length measured from the OFFICIAL link5.STL bounding box: the mesh extends ~85 mm BELOW the J4 axis origin.
+ * The solver's default TCP is that J4 origin; the physical flange face is therefore about 85 mm lower (approximation — verify on the robot).
+ */
+export const MG400_FLANGE_BELOW_J4_MM = 85;

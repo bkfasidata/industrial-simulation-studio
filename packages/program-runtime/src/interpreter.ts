@@ -101,6 +101,11 @@ export class Interpreter {
     this.tasks.forEach((t) => { if (t.status === 'running' || t.status === 'waiting') t.status = 'stopped'; });
     this.pausedAt = null; this.step = null; this.emitBlocks(); this.setState(this.program ? 'ready' : 'idle');
   }
+  /** External fault (collision, safety rule…): stops everything and reports the error AT a block, like any runtime error. */
+  raiseError(message: string, blockId?: string, task = 'main'): void {
+    if (!['running', 'waiting', 'paused'].includes(this.state)) return;
+    this.failGeneric(new RuntimeError(message, blockId), this.tasks.get(task));
+  }
   /** Back to the initial state of the program (variables, timers, tasks cleared). Device reset is the host's job. */
   reset(): void {
     this.cancelAll(); this.tasks.clear(); this.globals.clear(); this.timers.clear(); this.actions = []; this.actionByHandle.clear();
