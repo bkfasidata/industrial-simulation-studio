@@ -86,7 +86,9 @@ E2E nay chạy trên **bản build production**. Trên máy sạch, dev server t
 ## 6. CI/CD
 `.github/workflows/pages.yml`: `verify` (Windows: frozen lockfile → typecheck → unit → E2E → build) và `endurance` phải đạt → `build` → `deploy` → `check-deployed` (model robot, hai Web Worker, WASM, không tài nguyên 404). Pull request chỉ chạy kiểm tra. `perf.spec.ts` bỏ qua trên CI vì cần GPU thật.
 
-**Lần chạy CI đầu tiên (`22a134e`) fail 5 E2E và không deploy.** Nguyên nhân: một dòng chú thích trong cấu hình Playwright đã vô hiệu `workers: 1` nên test chạy song song, trong khi runner không có GPU. Đã sửa; trên CI khung 3D dùng WARP và công tắc `localStorage["iss.renderScale"]` (độ phân giải thấp, ≈ 15 FPS; kết quả mô phỏng không đổi, người dùng máy yếu cũng dùng được). Sửa thêm hai tranh chấp thời gian trong test (P5, P3-1).
+**Lần chạy CI đầu tiên (`22a134e`) fail 5 E2E và không deploy.** Nguyên nhân: một dòng chú thích trong cấu hình Playwright đã vô hiệu `workers: 1` nên test chạy song song, trong khi runner không có GPU. Đã sửa; trên CI khung 3D dùng WARP và công tắc `localStorage["iss.renderScale"]` (độ phân giải thấp, ≈ 15 FPS; kết quả mô phỏng không đổi, người dùng máy yếu cũng dùng được). Sửa thêm ba tranh chấp thời gian trong test (P5, P3-1, và test breakpoint: Blockly chạy hành động menu ở khung hình sau).
+
+Kết quả cuối trên commit `dbff782`: cả năm job (kiểm tra, endurance, build, deploy, kiểm tra site đã deploy) **đạt**.
 
 ## 7. Hạn chế còn tồn tại
 - Va chạm vẫn lấy mẫu rời rạc (16 ms; xem trước 20 ms): vật mỏng có thể lọt.
