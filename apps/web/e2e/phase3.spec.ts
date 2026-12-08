@@ -19,6 +19,8 @@ test('P3-1: collision mode Stop blocks a program with a block-mapped error; Disa
   await page.getByTestId('sb-collision').selectOption('stop'); await page.getByTestId('prog-speed').selectOption('5').catch(() => undefined);
   await page.getByTestId('prog-run').click();
   await expect.poll(() => rt(page), { timeout: 60_000 }).toBe('error');
+  // the UI mirror of the log refreshes ~10 times a second, slightly after the runtime state
+  await expect.poll(() => page.evaluate(() => (window as any).__iss.useSim.getState().collisions.length)).toBeGreaterThan(0);
   const log = await page.evaluate(() => (window as any).__iss.useSim.getState().collisions as any[]);
   expect(log.length).toBeGreaterThan(0); expect(log[0].blockId).toBeTruthy();
   expect(await page.evaluate(() => (window as any).__iss.sim.interp.error?.blockId)).toBe(log[0].blockId); // the program error points at the colliding block
