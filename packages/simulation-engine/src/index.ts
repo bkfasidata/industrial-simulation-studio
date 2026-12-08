@@ -8,3 +8,4 @@ export * from './examples';
 export * from './rapier';
 export * from './collision';
 export * from './adapters';
+export * from './reachability';
