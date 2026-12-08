@@ -1,6 +1,6 @@
 # Industrial Simulation Studio (ISS)
 
-Bản chạy online: **https://sim.bkfasi.online/** (GitHub Pages; CNAME `sim` → `bkfasidata.github.io`, DNS only trên Cloudflare).
+Bản chạy online: **https://sim.bkfasi.online/** (GitHub Pages; CNAME `sim` → `bkfasidata.github.io`, proxy Cloudflare bật, SSL mode Full: HTTPS do Cloudflare cấp).
 
 Web app thiết kế / lập trình / mô phỏng thiết bị công nghiệp. Giao diện tiếng Việt, mã nguồn tiếng Anh. Chạy local.
 Tham chiếu trải nghiệm từ DobotStudio Sim; **không** dùng mã của DobotStudio Sim. Robot chuẩn đầu tiên: DOBOT MG400 (URDF + STL chính thức, MIT).
