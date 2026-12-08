@@ -118,7 +118,9 @@ test('P5: Virtual I/O — mapping panel, rejection of bad wiring, force override
   await page.getByTestId('io-to').selectOption('ex3_robot.DI2'); await page.getByTestId('io-connect').click(); await expect(page.getByTestId('io-msg')).toContainText('đã có nguồn');
   expect(await page.getByTestId('io-conn').count()).toBe(1);
   // run: program waits for the sensor; force the sensor output instead of moving a product
-  await setSpeed(page, '1'); await page.getByTestId('nav-program').click(); await page.getByTestId('prog-run').click(); await page.waitForTimeout(300);
+  // 0.02x: the product needs ~100 s of wall time to reach the sensor, so Pause cannot lose that race on a slow machine,
+  // and the completion below can only come from the forced signal
+  await page.getByTestId('nav-program').click(); await sim(page, '(w) => (w.sim.speed = 0.02)'); await page.getByTestId('prog-run').click(); await page.waitForTimeout(300);
   await page.getByTestId('prog-pause').click(); await waitState(page, 'paused'); // freeze the world so the UI is faster than the simulation
   await page.locator('.dv-tab', { hasText: 'Kiểm tra trạng thái' }).click();
   await expect(page.getByTestId('insp-task').first()).toContainText('Đang chờ'); // the reason it is waiting is shown
