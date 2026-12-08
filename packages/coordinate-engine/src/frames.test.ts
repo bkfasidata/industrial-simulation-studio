@@ -31,7 +31,7 @@ describe('FrameGraph', () => {
   it('rejects cycles and removing a parent', () => {
     const g = new FrameGraph(); g.upsert(yawFrame('a', 'a', null, [0, 0, 0], 0)); g.upsert(yawFrame('b', 'b', 'a', [0, 0, 0], 0));
     expect(() => g.upsert(yawFrame('a', 'a', 'b', [0, 0, 0], 0))).toThrow(/cycle/i);
-    expect(() => g.remove('b') && g.remove('a')).not.toThrow();
+    expect(() => { g.remove('b'); g.remove('a'); }).not.toThrow();
   });
   it('euler <-> quaternion round trip', () => {
     const e = quat.toEulerDeg(quat.fromEulerDeg([10, -20, 130]));

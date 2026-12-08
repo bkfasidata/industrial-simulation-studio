@@ -7,9 +7,9 @@ describe('controller ↔ URDF joint convention (official ROS driver mapping)', (
     for (const j of [{ j1: 10, j2: 20, j3: 30, j4: 5 }, { j1: -40, j2: 60, j3: 10, j4: 90 }, { j1: 0, j2: 0, j3: 0, j4: 0 }]) {
       const ros = controllerToRosJointState(j); expect(absoluteForearmPitchDeg(ros)).toBeCloseTo(j.j3, 12);
       const u = urdfJointValuesRad(j); // our URDF: j3 + j3_1 net of the j2 carry
-      expect(((j.j2 * Math.PI) / 180) + u.j3 + u.j3_1).toBeCloseTo((j.j3 * Math.PI) / 180, 12);
-      expect(ros.j4_2).toBeCloseTo(j.j3, 12); expect((u.j4_2 * 180) / Math.PI).toBeCloseTo(j.j3, 12); // dependent joints agree
-      expect(ros.j3_2).toBeCloseTo(-j.j2, 12); expect((u.j3_2 * 180) / Math.PI).toBeCloseTo(-j.j2, 12);
+      expect(((j.j2 * Math.PI) / 180) + u.j3! + u.j3_1!).toBeCloseTo((j.j3 * Math.PI) / 180, 12);
+      expect(ros.j4_2).toBeCloseTo(j.j3, 12); expect((u.j4_2! * 180) / Math.PI).toBeCloseTo(j.j3, 12); // dependent joints agree
+      expect(ros.j3_2).toBeCloseTo(-j.j2, 12); expect((u.j3_2! * 180) / Math.PI).toBeCloseTo(-j.j2, 12);
     }
   });
   it('limit profiles are flagged unverified and the URDF profile is not widened', () => { expect(MG400_LIMIT_PROFILES.every((p) => !p.verified)).toBe(true); expect(MG400_LIMIT_PROFILES[0]!.limits.j3.min).toBeCloseTo(0, 9); });
