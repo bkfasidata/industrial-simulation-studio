@@ -1,0 +1,165 @@
+import { trapezoid, type Profile } from './profile';
+
+/** Robot-agnostic solver; joints are degrees, pose is [x,y,z,r] (mm, deg). */
+export interface RobotSolver {
+  readonly jointCount: number;
+  fk(joints: number[]): number[];
+  /** Return joints nearest to `ref`, or an error string. Must never silently clamp. */
+  ik(pose: number[], ref: number[]): { joints: number[] } | { error: string };
+  checkLimits(joints: number[]): string | null;
+}
+export interface MotionLimits { jointSpeedDegPerS: number; jointAccDegPerS2: number; linSpeedMmPerS: number; linAccMmPerS2: number }
+/** NOT calibrated against a real DOBOT controller. Placeholder defaults, user-adjustable. */
+export const DEFAULT_LIMITS: MotionLimits = { jointSpeedDegPerS: 120, jointAccDegPerS2: 400, linSpeedMmPerS: 500, linAccMmPerS2: 2000 };
+
+export type MotionCmd =
+  | { id: string; type: 'MOVE_J'; target: number[]; speedPercent: number; accPercent?: number }
+  | { id: string; type: 'MOVE_L'; target: number[]; speedPercent: number; accPercent?: number };
+export type MotionStatus = 'queued' | 'running' | 'done' | 'cancelled' | 'error';
+export interface MotionRecord { id: string; status: MotionStatus; progress: number; error?: string }
+
+interface Active { cmd: MotionCmd; profile: Profile; t: number; startJ: number[]; startP: number[]; endP: number[]; deltaJ: number[]; dist: number }
+
+/** Deterministic fixed-step motion controller for one robot. Advance only via step(); wall clock is irrelevant. */
+export class MotionController {
+  joints: number[];
+  private queue: MotionCmd[] = [];
+  private active: Active | null = null;
+  private records = new Map<string, MotionRecord>();
+  constructor(private readonly solver: RobotSolver, initial: number[], private readonly limits: MotionLimits = DEFAULT_LIMITS) {
+    this.joints = [...initial];
+  }
+  get tcp(): number[] { return this.solver.fk(this.joints); }
+  get busy(): boolean { return this.active !== null || this.queue.length > 0; }
+  status(id: string): MotionRecord | undefined { return this.records.get(id); }
+  get currentId(): string | null { return this.active?.cmd.id ?? null; }
+  setJoints(j: number[]): void { if (!this.busy) this.joints = [...j]; }
+
+  enqueue(cmd: MotionCmd): void {
+    this.records.set(cmd.id, { id: cmd.id, status: 'queued', progress: 0 });
+    this.queue.push(cmd);
+  }
+  cancel(id?: string): void {
+    if (id === undefined || this.active?.cmd.id === id) { if (this.active) this.finish('cancelled'); }
+    this.queue = this.queue.filter((c) => {
+      const hit = id === undefined || c.id === id;
+      if (hit) this.records.set(c.id, { id: c.id, status: 'cancelled', progress: 0 });
+      return !hit;
+    });
+  }
+  /** Dry-run a MoveL: returns first error along the path or null. Used for preview and pre-validation. */
+  validatePath(cmd: MotionCmd, from: number[] = this.joints, samples = 200): string | null {
+    const lim = this.solver.checkLimits(cmd.target);
+    if (cmd.type === 'MOVE_J') return lim ?? this.solver.checkLimits(cmd.target);
+    const p0 = this.solver.fk(from), p1 = cmd.target;
+    let ref = from;
+    for (let i = 1; i <= samples; i++) {
+      const u = i / samples;
+      const r = this.solver.ik(p0.map((v, k) => v + (p1[k]! - v) * u), ref);
+      if ('error' in r) return `MoveL không hợp lệ tại ${(u * 100).toFixed(0)}% quỹ đạo: ${r.error}`;
+      if (r.joints.some((v, k) => Math.abs(v - ref[k]!) > 30)) return `MoveL đổi nhánh nghiệm đột ngột tại ${(u * 100).toFixed(0)}% quỹ đạo`;
+      ref = r.joints;
+    }
+    return null;
+  }
+  /** Sampled trajectory (joint space) for preview. */
+  previewTrajectory(cmd: MotionCmd, samples = 60): number[][] | { error: string } {
+    const out: number[][] = [];
+    const p0 = this.tcp;
+    let ref = this.joints;
+    for (let i = 0; i <= samples; i++) {
+      const u = i / samples;
+      if (cmd.type === 'MOVE_J') out.push(this.joints.map((v, k) => v + (cmd.target[k]! - v) * u));
+      else {
+        const r = this.solver.ik(p0.map((v, k) => v + (cmd.target[k]! - v) * u), ref);
+        if ('error' in r) return { error: r.error };
+        ref = r.joints; out.push(r.joints);
+      }
+    }
+    return out;
+  }
+
+  /** Advance simulated time by dt seconds. */
+  step(dt: number): void {
+    let remaining = dt;
+    while (remaining > 1e-12) {
+      if (!this.active && !this.startNext()) return;
+      const a = this.active!;
+      const use = Math.min(remaining, Math.max(a.profile.duration - a.t, 0));
+      a.t += use; remaining -= use;
+      this.apply(a);
+      if (a.t >= a.profile.duration - 1e-12) { if (this.active) this.finish('done'); }
+      else if (use === 0) break;
+    }
+  }
+  private startNext(): boolean {
+    while (this.queue.length) {
+      const cmd = this.queue.shift()!;
+      const err = this.validatePath(cmd);
+      if (err) { this.records.set(cmd.id, { id: cmd.id, status: 'error', progress: 0, error: err }); this.halted(cmd.id); return false; }
+      const lim = this.limits, k = Math.max(cmd.speedPercent, 1) / 100, ka = Math.max(cmd.accPercent ?? 100, 1) / 100;
+      const startJ = [...this.joints], startP = this.solver.fk(startJ);
+      let profile: Profile, dist: number, deltaJ: number[] = [], endP: number[] = [];
+      if (cmd.type === 'MOVE_J') {
+        deltaJ = cmd.target.map((v, i) => v - startJ[i]!);
+        dist = Math.max(...deltaJ.map(Math.abs));
+        profile = trapezoid(dist, lim.jointSpeedDegPerS * k, lim.jointAccDegPerS2 * ka);
+      } else {
+        endP = cmd.target;
+        dist = Math.hypot(endP[0]! - startP[0]!, endP[1]! - startP[1]!, endP[2]! - startP[2]!);
+        const rot = Math.abs(endP[3]! - startP[3]!);
+        // Pure rotation at TCP: treat deg as mm*(1) fallback via joint rates to avoid zero-length profiles.
+        const eff = dist > 1e-9 ? dist : rot;
+        profile = trapezoid(eff, dist > 1e-9 ? lim.linSpeedMmPerS * k : lim.jointSpeedDegPerS * k, dist > 1e-9 ? lim.linAccMmPerS2 * ka : lim.jointAccDegPerS2 * ka);
+        dist = eff;
+      }
+      this.active = { cmd, profile, t: 0, startJ, startP, endP, deltaJ, dist };
+      this.records.set(cmd.id, { id: cmd.id, status: 'running', progress: 0 });
+      if (profile.duration === 0) { this.apply(this.active); this.finish('done'); continue; }
+      return true;
+    }
+    return false;
+  }
+  /** On error the rest of the queue is flushed so a failed program step cannot be silently skipped. */
+  private halted(_id: string): void {
+    for (const c of this.queue) this.records.set(c.id, { id: c.id, status: 'cancelled', progress: 0 });
+    this.queue = [];
+  }
+  private apply(a: Active): void {
+    const u = a.profile.duration === 0 ? 1 : a.profile.at(a.t) / a.profile.distance;
+    const rec = this.records.get(a.cmd.id)!; rec.progress = Math.min(1, u);
+    if (a.cmd.type === 'MOVE_J') this.joints = a.startJ.map((v, i) => v + a.deltaJ[i]! * u);
+    else {
+      const pose = a.startP.map((v, i) => v + (a.endP[i]! - v) * u);
+      const r = this.solver.ik(pose, this.joints);
+      if ('error' in r) { rec.status = 'error'; rec.error = r.error; this.active = null; this.halted(a.cmd.id); return; }
+      this.joints = r.joints;
+    }
+  }
+  private finish(status: 'done' | 'cancelled'): void {
+    const a = this.active!; this.active = null;
+    const rec = this.records.get(a.cmd.id)!;
+    if (rec.status === 'error') return;
+    rec.status = status; if (status === 'done') { rec.progress = 1; this.snapEnd(a); }
+  }
+  private snapEnd(a: Active): void {
+    if (a.cmd.type === 'MOVE_J') this.joints = [...a.cmd.target];
+    else { const r = this.solver.ik(a.cmd.target, this.joints); if (!('error' in r)) this.joints = r.joints; }
+  }
+}
+
+/** Fixed-step simulation clock, independent of render FPS. */
+export class SimulationClock {
+  accumulator = 0; simTime = 0; speed = 1; paused = false;
+  constructor(public readonly stepSec = 1 / 250, private readonly maxStepsPerFrame = 100) {}
+  advance(realDtSec: number, onStep: (dt: number) => void): number {
+    if (this.paused) return 0;
+    this.accumulator += Math.min(realDtSec, 0.25) * this.speed;
+    let n = 0;
+    while (this.accumulator >= this.stepSec && n < this.maxStepsPerFrame) {
+      onStep(this.stepSec); this.accumulator -= this.stepSec; this.simTime += this.stepSec; n++;
+    }
+    if (n === this.maxStepsPerFrame) this.accumulator = 0; // drop backlog, never spiral
+    return n;
+  }
+}

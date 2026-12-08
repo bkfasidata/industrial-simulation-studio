@@ -1,0 +1,84 @@
+import { useEffect, useState } from 'react';
+import { useFrame, type ThreeEvent } from '@react-three/fiber';
+import { Box3Helper, Box3, type Group, type Mesh, type Object3D } from 'three';
+import { useShallow } from 'zustand/react/shallow';
+import { Line } from '@react-three/drei';
+import { useStore, actions } from '../state/store';
+import { getAssetTemplate, missing } from '../state/assets';
+import { MG400_DEF_ID } from '../state/sim';
+import { RobotView } from './RobotView';
+import { DeviceView } from './DeviceView';
+import { ErrorBoundary } from './ErrorBoundary';
+import { objRefs } from './viewApi';
+import { useMeasure } from './measure';
+
+export function AssetModel({ assetId }: { assetId: string }) {
+  const asset = useStore((s) => s.assets.find((a) => a.id === assetId));
+  const wire = useStore((s) => s.wireframe);
+  const [obj, setObj] = useState<Object3D | null>(null); const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let dead = false; setFailed(false);
+    if (!asset) { setFailed(true); return; }
+    getAssetTemplate(asset).then((t) => { if (dead) return; if (!t) setFailed(true); else setObj(t.clone(true)); });
+    return () => { dead = true; };
+  }, [asset]);
+  useEffect(() => { obj?.traverse((c) => { const m = (c as Mesh).material as { wireframe?: boolean } | undefined; if (m && 'wireframe' in m) m.wireframe = wire; }); }, [obj, wire]);
+  if (failed || missing.has(assetId)) return <mesh><boxGeometry args={[80, 80, 80]} /><meshBasicMaterial color="#ff3b3b" wireframe /></mesh>; // placeholder for missing asset
+  return obj ? <primitive object={obj} /> : null;
+}
+
+function Primitive({ o }: { o: ReturnType<typeof useStore.getState>['objects'][string] }) {
+  const p = o.primitive!; const s = p.size; const color = o.color ?? '#6d8fc7'; const wire = useStore((st) => st.wireframe);
+  const m = <meshStandardMaterial color={color} metalness={0.2} roughness={0.6} wireframe={wire} side={p.shape === 'plane' ? 2 : 0} />;
+  switch (p.shape) {
+    case 'box': return <mesh><boxGeometry args={[s[0] ?? 100, s[1] ?? 100, s[2] ?? 100]} />{m}</mesh>;
+    case 'cylinder': return <mesh rotation={[Math.PI / 2, 0, 0]}><cylinderGeometry args={[s[0] ?? 50, s[0] ?? 50, s[1] ?? 100, 32]} />{m}</mesh>;
+    case 'cone': return <mesh rotation={[Math.PI / 2, 0, 0]}><coneGeometry args={[s[0] ?? 50, s[1] ?? 100, 32]} />{m}</mesh>;
+    case 'sphere': return <mesh><sphereGeometry args={[s[0] ?? 50, 32, 16]} />{m}</mesh>;
+    case 'plane': return <mesh><planeGeometry args={[s[0] ?? 200, s[1] ?? 200]} />{m}</mesh>;
+    case 'line': return <Line points={[[0, 0, 0], [s[0] ?? 200, 0, 0]]} color={color} lineWidth={2} />;
+  }
+}
+
+function SelectionBox({ target }: { target: Group | null }) {
+  const [h] = useState(() => new Box3Helper(new Box3(), '#4c9aff'));
+  useFrame(() => { if (!target) return; h.box.setFromObject(target); });
+  return target ? <primitive object={h} /> : null;
+}
+
+export function ObjectNode({ id }: { id: string }) {
+  const o = useStore((s) => s.objects[id]);
+  const kids = useStore(useShallow((s) => s.order.filter((c) => s.objects[c]?.parentId === id)));
+  const selected = useStore((s) => s.selection.includes(id)); const showBBox = useStore((s) => s.showBBox);
+  const defs = useStore((s) => s.deviceDefs); const showLabels = useStore((s) => s.showLabels);
+  const [grp, setGrp] = useState<Group | null>(null);
+  useEffect(() => { if (grp) { objRefs.set(id, grp); grp.userData.id = id; } return () => { objRefs.delete(id); }; }, [grp, id]);
+  if (!o) return null;
+  const onClick = (e: ThreeEvent<MouseEvent>) => {
+    const tool = useStore.getState().tool;
+    if (tool === 'measure') { e.stopPropagation(); useMeasure.getState().add(e.point.toArray() as [number, number, number]); return; }
+    e.stopPropagation();
+    const sel = useStore.getState().selection;
+    if (o.locked) { actions.select([id]); return; }
+    actions.select(e.shiftKey ? (sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]) : [id]);
+  };
+  const def = o.device ? defs.find((d) => d.id === o.device!.definitionId) : undefined;
+  return (
+    <group ref={setGrp} position={o.position} quaternion={o.rotation} scale={o.scale} visible={o.visible} onClick={onClick}>
+      <ErrorBoundary name={`obj:${o.name}`} fallback={<mesh><boxGeometry args={[60, 60, 60]} /><meshBasicMaterial color="red" wireframe /></mesh>}>
+        {o.kind === 'primitive' && o.primitive && <Primitive o={o} />}
+        {o.kind === 'asset' && o.assetId && <AssetModel assetId={o.assetId} />}
+        {o.kind === 'device' && o.device?.definitionId === MG400_DEF_ID && <RobotView id={id} />}
+        {o.kind === 'device' && def && <DeviceView id={id} def={def} />}
+        {o.kind === 'frame' && <axesHelper args={[o.primitive?.size[0] ?? 100]} />}
+        {o.kind === 'reference-point' && <mesh><sphereGeometry args={[5, 12, 12]} /><meshBasicMaterial color="#ffb020" /></mesh>}
+      </ErrorBoundary>
+      {kids.map((k) => <ObjectNode key={k} id={k} />)}
+      {(selected || showBBox) && o.visible && <SelectionBox target={grp} />}
+    </group>
+  );
+}
+export function SceneRoot() {
+  const roots = useStore(useShallow((s) => s.order.filter((i) => s.objects[i]?.parentId === null)));
+  return <>{roots.map((r) => <ObjectNode key={r} id={r} />)}</>;
+}

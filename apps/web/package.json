@@ -1,0 +1,15 @@
+{
+  "name": "@iss/web", "private": true, "version": "0.1.0", "type": "module",
+  "scripts": { "dev": "vite", "build": "tsc -p tsconfig.json && vite build", "typecheck": "tsc -p tsconfig.json", "e2e": "playwright test" },
+  "dependencies": {
+    "@iss/core": "workspace:*", "@iss/coordinate-engine": "workspace:*", "@iss/kinematics-engine": "workspace:*",
+    "@iss/motion-engine": "workspace:*", "@iss/device-engine": "workspace:*", "@iss/project-manager": "workspace:*", "@iss/program-runtime": "workspace:*",
+    "react": "^18.3.1", "react-dom": "^18.3.1", "three": "^0.170.0", "@react-three/fiber": "^8.17.10", "@react-three/drei": "^9.117.0",
+    "zustand": "^5.0.0", "dockview": "^4.0.0", "lucide-react": "^0.460.0", "blockly": "^11.1.0", "urdf-loader": "^0.12.4",
+    "fflate": "^0.8.2", "idb-keyval": "^6.2.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12", "@types/react-dom": "^18.3.1", "@types/three": "^0.170.0", "@vitejs/plugin-react": "^4.3.3", "vite": "^5.4.10",
+    "tailwindcss": "^3.4.14", "postcss": "^8.4.47", "autoprefixer": "^10.4.20", "@playwright/test": "^1.48.0", "typescript": "^5.6.0"
+  }
+}
