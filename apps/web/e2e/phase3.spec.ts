@@ -97,6 +97,23 @@ test('P3-7: light mode and layout buttons keep the Analyze workspace usable', as
   await page.evaluate(() => (window as any).__iss.useStore.setState({ dark: false })); await page.waitForTimeout(300);
   expect(await page.evaluate(() => document.documentElement.classList.contains('dark'))).toBe(false);
   await page.getByTestId('nav-program').click(); await expect(page.getByTestId('blockly-host')).toBeVisible();
-  const box = await page.getByTestId('blockly-host').boundingBox(); expect(box!.width).toBeGreaterThan(200);
+  const width = async (id: string) => (await page.getByTestId(id).boundingBox())?.width ?? 0;
+  expect(await width('blockly-host')).toBeGreaterThan(200);
+  const split = await width('blockly-host');
+  await page.getByTestId('layout-blockly').click(); await expect.poll(() => width('blockly-host')).toBeGreaterThan(split + 300);
+  await page.getByTestId('layout-3d').click(); await expect.poll(() => page.locator('canvas').first().boundingBox().then((b) => b?.width ?? 0)).toBeGreaterThan(1500);
+  await page.getByTestId('layout-split').click(); await expect.poll(() => width('blockly-host')).toBeGreaterThan(200); expect(await width('blockly-host')).toBeLessThan(900);
   expect(errs).toEqual([]);
+});
+
+test('P3-8: workspace analysis with collisions is recomputed when an obstacle is resized in place', async ({ page }) => {
+  await fresh(page); await openExample(page, 'ex6', 'analyze'); await page.getByTestId('sb-collision').selectOption('warn');
+  await tab(page, 'Vùng làm việc'); await page.getByTestId('reach-step').fill('80');
+  await page.getByText('Xét va chạm với môi trường').click();
+  const collisions = async () => { await page.getByTestId('reach-run').click(); await expect(page.getByTestId('reach-progress')).toBeHidden({ timeout: 60_000 }); await page.waitForTimeout(300); return Number((await page.getByTestId('reach-count-collision').locator('b').innerText())); };
+  const before = await collisions(); expect(before).toBeGreaterThan(0);
+  // same id and position, much larger box
+  await page.evaluate(() => { const st = (window as any).__iss.useStore; const o = st.getState().objects; st.setState({ objects: { ...o, ex6_pillar: { ...o.ex6_pillar, primitive: { shape: 'box', size: [200, 400, 500] } } } }); });
+  await page.waitForTimeout(500);
+  expect(await collisions()).toBeGreaterThan(before);
 });

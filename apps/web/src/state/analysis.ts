@@ -28,7 +28,7 @@ export async function runReach(p: ReachParams): Promise<void> {
   if (!robots.has(p.robotId)) return; const sig = { cancelled: false }; set({ reachBusy: 0, reachCancel: sig });
   const grid = { min: [0, -p.xMax, p.zMin] as [number, number, number], max: [p.xMax, p.xMax, p.zMax] as [number, number, number], stepMm: p.step }; // half-space x ≥ 0 is enough for a symmetric-in-J1 robot only when J1 limits are symmetric; we sample the full ±y
   grid.min[0] = -p.xMax;
-  const o = reachOptions(p.robotId, p); const key = p.withCollision ? `col:${JSON.stringify(sim.workcell.input.objects.map((x) => [x.id, x.position]))}:${sim.workcell.worldMatrix(p.robotId).join()}` : undefined;
+  const o = reachOptions(p.robotId, p); const key = p.withCollision ? `col:${JSON.stringify([sim.workcell.input.objects, sim.workcell.input.deviceDefs])}:${sim.workcell.worldMatrix(p.robotId).join()}` : undefined;
   const res = await sampleWorkspace(grid, { ...o, key, signal: sig, onProgress: (f) => set({ reachBusy: f }), keepStatuses: ['ok', 'near-limit', 'near-singular', 'limit-violation', 'collision', 'check'] });
   if (!res) { set({ reachBusy: null, reachCancel: null }); logger.warn('reach', 'Đã hủy phân tích vùng làm việc'); return; }
   set({ reach: { result: res, base: sim.workcell.worldMatrix(p.robotId), robotId: p.robotId, params: p }, reachBusy: null, reachCancel: null });
