@@ -1,91 +1,150 @@
 import { create } from 'zustand';
-import { logger, newId } from '@iss/core';
-import { MotionController, SimulationClock, createMg400Solver, type RobotSolver } from '@iss/motion-engine';
-import { dataDrivenBehavior, type DeviceBehavior } from '@iss/device-engine';
-import { ProgramRuntime, compileBlockly, validateReferences, type ActionDispatcher, type BlocklyJson, type RuntimeState } from '@iss/program-runtime';
+import { logger } from '@iss/core';
+import { MG400_DEFINITION } from '@iss/device-engine';
+import { BlockRegistry, type ProgState, type Snapshot, type Value } from '@iss/program-runtime';
+import { RobotDevice, Simulation, MG400_DEF_ID, buildCompileContext, compileProgramSet, type SetDiagnostic, type SimDevice } from '@iss/simulation-engine';
 import { MG400_URDF_LIMITS_DEG } from '@iss/kinematics-engine';
-import { useStore } from './store';
+import { useStore, actions } from './store';
 
-export const MG400_DEF_ID = 'builtin:mg400';
-export const clock = new SimulationClock();
-export interface Robot { mc: MotionController; solver: RobotSolver; initial: number[] }
-export const robots = new Map<string, Robot>();
-export const devices = new Map<string, DeviceBehavior>();
+export { MG400_DEF_ID, MG400_URDF_LIMITS_DEG };
+export const registry = new BlockRegistry();
 
-/** Lightweight UI mirror of simulation state, updated ~10 Hz so React is not re-rendered per frame. */
-export const useSim = create<{ tick: number; runtime: RuntimeState; runtimeError?: string; paused: boolean; speed: number; simTime: number }>(() => ({ tick: 0, runtime: 'idle', paused: false, speed: 1, simTime: 0 }));
+/** UI mirror of simulation state (updated ≈10 Hz; the 3D view reads the engine directly each frame). */
+export const useSim = create<{
+  tick: number; runtime: ProgState; runtimeError?: string; paused: boolean; speed: number; simTime: number; progTime: number;
+  cycleTime: number | null; cycles: number; snapshot: Snapshot | null; registryVersion: number; pausedAt?: string;
+}>(() => ({ tick: 0, runtime: 'idle', paused: false, speed: 1, simTime: 0, progTime: 0, cycleTime: null, cycles: 0, snapshot: null, registryVersion: 0 }));
 
-export function syncSimWithScene(): void {
-  const { objects, deviceDefs } = useStore.getState();
-  for (const id of [...robots.keys()]) if (!objects[id]) robots.delete(id);
-  for (const id of [...devices.keys()]) if (!objects[id]) devices.delete(id);
-  for (const o of Object.values(objects)) {
-    if (o.kind !== 'device' || !o.device) continue;
-    if (o.device.definitionId === MG400_DEF_ID) {
-      if (!robots.has(o.id)) {
-        const solver = createMg400Solver(o.device.toolOffset ? { x: o.device.toolOffset[0], y: o.device.toolOffset[1], z: o.device.toolOffset[2] } : undefined);
-        const initial = o.device.robotJoints ?? [0, 0, 0, 0];
-        robots.set(o.id, { mc: new MotionController(solver, initial), solver, initial: [...initial] });
-      }
-    } else if (!devices.has(o.id)) {
-      const def = deviceDefs.find((d) => d.id === o.device!.definitionId);
-      if (def) devices.set(o.id, dataDrivenBehavior(def, o.id, { joints: o.device.jointValues }));
-      else logger.warn('device', `Thiếu định nghĩa thiết bị ${o.device.definitionId} cho "${o.name}"`);
-    }
-  }
+let loopTimes = new Map<string, number>(); let outerBlock: string | null = null;
+export const sim: Simulation = new Simulation((l, m) => logger.log(l, 'sim', m), {
+  onBlocks: (b) => useStore.setState({ activeBlocks: b }),
+  onState: (s, e) => {
+    useSim.setState({ runtime: s, runtimeError: e?.message, pausedAt: s === 'paused' ? useSim.getState().pausedAt : undefined });
+    if (s === 'completed') logger.info('program', `Chương trình hoàn tất tại ${sim.interp.time.toFixed(2)} s mô phỏng`);
+    if (s === 'error' && e) logger.error('program', `Lỗi tại khối ${e.blockId ?? '?'} (tác vụ ${e.task}): ${e.message}`);
+    if (s === 'ready' || s === 'idle') useStore.setState({ activeBlocks: [] });
+    if (s === 'ready' || s === 'completed' || s === 'error') pendingRebuildIfAny();
+  },
+  onPause: (reason, blockId, task) => { useSim.setState({ pausedAt: blockId }); logger.info('program', `Tạm dừng (${reason === 'breakpoint' ? 'breakpoint' : reason === 'step' ? 'bước' : 'người dùng'})${blockId ? ` tại khối ${blockId}` : ''}${task ? ` — tác vụ ${task}` : ''}`); },
+  onAction: (r) => { if (r.status === 'failed') logger.error('program', `Hành động ${r.action} thất bại: ${r.error}`); },
+  onIteration: (blockId, depth, time) => {
+    if (depth !== 0) return;
+    if (outerBlock === null) outerBlock = blockId;
+    if (blockId !== outerBlock) return;
+    const prev = loopTimes.get(blockId); loopTimes.set(blockId, time);
+    if (prev !== undefined) useSim.setState({ cycleTime: time - prev });
+  },
+});
+
+// ---------- views compatible with Phase 1 call sites ----------
+class DeviceMapView<T extends SimDevice> {
+  constructor(private filter: (d: SimDevice) => d is T) {}
+  get(id: string): T | undefined { const d = sim.workcell.devices.get(id); return d && this.filter(d) ? d : undefined; }
+  has(id: string): boolean { return !!this.get(id); }
+  keys(): string[] { return [...sim.workcell.devices].filter(([, d]) => this.filter(d)).map(([k]) => k); }
+  values(): T[] { return [...sim.workcell.devices.values()].filter(this.filter); }
+  get size(): number { return this.values().length; }
+  [Symbol.iterator](): Iterator<[string, T]> { return ([...sim.workcell.devices].filter((e): e is [string, T] => this.filter(e[1])))[Symbol.iterator](); }
 }
-/** Write live sim values back into project objects (no undo entry) before saving. */
+export const robots = new DeviceMapView((d): d is RobotDevice => d instanceof RobotDevice);
+export const devices = new DeviceMapView((d): d is SimDevice => !(d instanceof RobotDevice));
+export const allDevices = new DeviceMapView((d): d is SimDevice => true);
+
+// ---------- keeping the workcell in sync with the project ----------
+let pristine = true; let pending = false;
+const running = () => ['running', 'waiting', 'paused'].includes(sim.interp.state);
+function captureLiveRobots(objects: ReturnType<typeof useStore.getState>['objects']) {
+  const out = { ...objects };
+  for (const [id, r] of robots) { const o = out[id]; if (o?.device) out[id] = { ...o, device: { ...o.device, robotJoints: [...r.mc.joints] } }; }
+  return out;
+}
+function inputFromStore(live: boolean) {
+  const s = useStore.getState();
+  return { objects: Object.values(live ? captureLiveRobots(s.objects) : s.objects).sort((a, b) => s.order.indexOf(a.id) - s.order.indexOf(b.id)), deviceDefs: s.deviceDefs, points: s.points, connections: s.connections, signalNames: s.signalNames };
+}
+export function syncSimWithScene(force = false): void {
+  if (running() && !force) { pending = true; return; }
+  sim.interp.stop(); sim.build(inputFromStore(true)); pristine = true; pending = false;
+  registry.syncDevices([MG400_DEFINITION, ...[...sim.workcell.devices.values()].map((d) => d.def)]);
+  useSim.setState((s) => ({ registryVersion: s.registryVersion + 1 }));
+}
+function pendingRebuildIfAny(): void { if (pending && !running()) syncSimWithScene(); }
+/** Cheap in-place updates that must not reset the world. */
+export function syncPointsAndIo(): void {
+  const s = useStore.getState(); sim.workcell.input = { ...sim.workcell.input, points: s.points, connections: s.connections, signalNames: s.signalNames };
+  sim.workcell.bus.connections = [];
+  for (const c of s.connections) { const r = sim.workcell.bus.connect(c.from, c.to); if (!r.ok) logger.warn('io', `Kết nối ${c.from} → ${c.to}: ${r.error}`); }
+  for (const [id, n] of Object.entries(s.signalNames)) sim.workcell.bus.rename(id, n);
+}
+let subscribed = false; let flushing = false; // flushSimToStore only persists live values; it must never rebuild the world
+
+export function startSceneSync(): void {
+  if (subscribed) return; subscribed = true;
+  useStore.subscribe((s, p) => {
+    if (flushing) return;
+    if (s.objects !== p.objects || s.deviceDefs !== p.deviceDefs || s.order !== p.order) syncSimWithScene();
+    else if (s.points !== p.points || s.connections !== p.connections || s.signalNames !== p.signalNames) syncPointsAndIo();
+  });
+}
+/** Write live simulation values back into project objects (no undo entry) before saving. */
 export function flushSimToStore(): void {
   const s = useStore.getState(); const objects = { ...s.objects };
-  robots.forEach((r, id) => { const o = objects[id]; if (o?.device) objects[id] = { ...o, device: { ...o.device, robotJoints: [...r.mc.joints] } }; });
-  devices.forEach((d, id) => { const o = objects[id]; if (o?.device) objects[id] = { ...o, device: { ...o.device, jointValues: { ...d.state.joints } } }; });
-  useStore.setState({ objects });
+  for (const [id, r] of robots) { const o = objects[id]; if (o?.device) objects[id] = { ...o, device: { ...o.device, robotJoints: [...(pristine ? r.mc.joints : r.initial)] } }; }
+  for (const [id, d] of devices) { const o = objects[id]; if (o?.device) objects[id] = { ...o, device: { ...o.device, jointValues: pristine ? { ...d.state.joints } : { ...(o.device.jointValues ?? {}) } } }; }
+  flushing = true; try { useStore.setState({ objects }); } finally { flushing = false; }
 }
 
-let runtime: ProgramRuntime | null = null;
-let programInitial = new Map<string, number[]>();
-let mid = 0;
-const dispatcher: ActionDispatcher = {
-  dispatch(i) {
-    const r = robots.get(i.deviceId); if (!r) return { ok: false, error: `Robot "${i.deviceId}" không tồn tại` };
-    const p = useStore.getState().points.find((x) => x.id === i.targetId); if (!p) return { ok: false, error: `Điểm "${i.targetId}" không tồn tại` };
-    const id = `mv_${++mid}`;
-    r.mc.enqueue({ id, type: i.type, target: i.type === 'MOVE_J' ? p.joints : p.cartesian, speedPercent: i.speedPercent });
-    return { ok: true, handle: `${i.deviceId}|${id}` };
-  },
-  poll(h) { const [d, id] = h.split('|') as [string, string]; const rec = robots.get(d)?.mc.status(id); if (!rec) return { status: 'error', error: 'Mất lệnh chuyển động' }; return { status: rec.status === 'queued' ? 'running' : rec.status, error: rec.error }; },
-  cancel(h) { const [d, id] = h.split('|') as [string, string]; robots.get(d)?.mc.cancel(id); },
-};
-
-export function simStep(dt: number): void {
-  robots.forEach((r) => r.mc.step(dt)); devices.forEach((d) => d.step(dt)); runtime?.step(dt);
+// ---------- manual device control (Properties panel / jog) ----------
+export function startManual(deviceId: string, action: string, args: Record<string, Value> = {}): string | null {
+  const r = sim.workcell.host.devices.startAction({ task: 'manual', device: deviceId, action, args });
+  return r.ok ? null : r.error === 'busy' ? `Thiết bị đang được tác vụ "${r.conflictWith}" điều khiển` : r.error;
 }
-export function getRuntime(): ProgramRuntime | null { return runtime; }
 
-export function runProgram(): void {
-  const st = useStore.getState();
-  if (runtime?.state === 'running') return;
-  const comp = compileBlockly((st.program ?? {}) as BlocklyJson, newId('prog'));
-  if (!comp.program) { comp.errors.forEach((e) => logger.error('program', e.message + (e.blockId ? ` (khối ${e.blockId})` : ''))); useSim.setState({ runtime: 'error', runtimeError: comp.errors[0]?.message }); if (comp.errors[0]?.blockId) useStore.setState({ highlightBlock: comp.errors[0].blockId }); return; }
-  const issues = validateReferences(comp.program.instructions, { deviceIds: new Set(robots.keys()), points: new Map(st.points.map((p) => [p.id, { deviceId: p.deviceId }])) });
-  if (issues.length) { issues.forEach((e) => logger.error('program', `${e.message} (khối ${e.blockId})`)); useSim.setState({ runtime: 'error', runtimeError: issues[0]!.message }); useStore.setState({ highlightBlock: issues[0]!.blockId }); return; }
-  programInitial = new Map([...robots].map(([id, r]) => [id, [...r.mc.joints]]));
-  runtime = new ProgramRuntime(comp.program, dispatcher, {
-    onBlock: (b) => useStore.setState({ highlightBlock: b }),
-    onState: (s, e) => { useSim.setState({ runtime: s, runtimeError: e }); logger.info('program', `Trạng thái chương trình: ${s}${e ? ' — ' + e : ''}`); },
-  });
-  runtime.start();
+// ---------- programs ----------
+export interface CompileOutcome { ok: boolean; diagnostics: SetDiagnostic[] }
+export function compileAll(): CompileOutcome & { program: ReturnType<typeof compileProgramSet>['program'] } {
+  const st = useStore.getState(); const cx = buildCompileContext(sim.workcell, registry);
+  const r = compileProgramSet(st.programs.map((p) => ({ id: p.id, name: p.name, main: p.main, workspace: p.workspace })), cx);
+  useStore.setState({ diagnostics: r.diagnostics }); return { ok: !r.hasErrors, diagnostics: r.diagnostics, program: r.program };
 }
-export function stopProgram(): void { runtime?.stop(); robots.forEach((r) => r.mc.cancel()); }
-export function resetProgram(): void {
-  runtime?.reset(); robots.forEach((r, id) => { r.mc.cancel(); const j = programInitial.get(id); if (j) r.mc.setJoints(j); });
-  useSim.setState({ runtime: 'idle', runtimeError: undefined }); useStore.setState({ highlightBlock: null });
+function prepareRun(): void {
+  if (!pristine || sim.interp.state === 'completed' || sim.interp.state === 'error') { sim.reset(); syncPointsAndIo(); }
+  else for (const [, r] of robots) r.setInitial(r.mc.joints); // Reset returns to the pose the run started from
+  // robots' initial pose = pose at run start; make later rebuilds use it too
+  flushInitialForRebuild();
+  pristine = false; loopTimes = new Map(); outerBlock = null; useSim.setState({ cycleTime: null });
+}
+function flushInitialForRebuild(): void {
+  const input = sim.workcell.input; const objects = input.objects.map((o) => { const r = robots.get(o.id); return r && o.device ? { ...o, device: { ...o.device, robotJoints: [...r.initial] } } : o; });
+  sim.workcell.input = { ...input, objects };
+}
+export function runProgram(): boolean {
+  if (['running', 'waiting', 'paused'].includes(sim.interp.state)) return false;
+  const c = compileAll();
+  if (!c.ok) { c.diagnostics.filter((d) => d.severity === 'error').forEach((d) => logger.error('compiler', `${d.message}${d.blockId ? ` (khối ${d.blockId})` : ''}`)); useSim.setState({ runtime: 'error', runtimeError: 'Chương trình có lỗi biên dịch — xem danh sách lỗi' }); return false; }
+  c.diagnostics.filter((d) => d.severity === 'warning').forEach((d) => logger.warn('compiler', d.message));
+  prepareRun(); sim.load(c.program);
+  const bps = new Set(useStore.getState().programs.flatMap((p) => p.breakpoints)); sim.interp.breakpoints.clear(); bps.forEach((b) => sim.interp.breakpoints.add(b));
+  sim.interp.start(); logger.info('program', 'Bắt đầu chạy chương trình'); return true;
+}
+export function pauseProgram(): void { if (running()) sim.interp.pause(); else { sim.paused = !sim.paused; useSim.setState({ paused: sim.paused }); } }
+export function resumeProgram(): void { if (sim.interp.state === 'paused') sim.interp.resume(); else { sim.paused = false; useSim.setState({ paused: false }); } }
+export function stopProgram(): void { sim.interp.stop(); sim.workcell.robots.forEach((r) => r.cancel()); }
+export function resetProgram(): void { sim.reset(); syncPointsAndIo(); pristine = true; loopTimes = new Map(); outerBlock = null; useStore.setState({ activeBlocks: [] }); useSim.setState({ runtime: sim.interp.state, runtimeError: undefined, cycleTime: null, pausedAt: undefined }); }
+export function stepProgram(mode: 'into' | 'over'): void {
+  if (sim.interp.state === 'ready' || sim.interp.state === 'idle') { const c = compileAll(); if (!c.ok) { logger.error('compiler', 'Chương trình có lỗi biên dịch'); return; } prepareRun(); sim.load(c.program); sim.interp.breakpoints.clear(); }
+  mode === 'into' ? sim.interp.stepInto() : sim.interp.stepOver();
+}
+export function setSpeed(v: number): void { sim.speed = v; useSim.setState({ speed: v }); }
+export function setBreakpoint(programId: string, blockId: string, on: boolean): void {
+  const p = useStore.getState().programs.find((x) => x.id === programId); if (!p) return;
+  const set = new Set(p.breakpoints); on ? set.add(blockId) : set.delete(blockId); actions.setBreakpoints(programId, [...set]);
+  if (on) sim.interp.breakpoints.add(blockId); else sim.interp.breakpoints.delete(blockId);
 }
 
 let lastUi = 0;
 export function frame(realDt: number): void {
-  useSim.getState().paused ? 0 : clock.advance(realDt, simStep);
+  sim.advance(realDt);
   const now = performance.now();
-  if (now - lastUi > 100) { lastUi = now; useSim.setState((s) => ({ tick: s.tick + 1, simTime: clock.simTime })); }
+  if (now - lastUi > 100) { lastUi = now; useSim.setState((s) => ({ tick: s.tick + 1, simTime: sim.time, progTime: sim.interp.time, cycles: sim.interp.cycles, snapshot: running() || sim.interp.state === 'completed' || sim.interp.state === 'error' ? sim.interp.snapshot() : null })); }
 }
-export { MG400_URDF_LIMITS_DEG };

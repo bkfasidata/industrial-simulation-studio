@@ -44,6 +44,8 @@ export interface RuntimeErrorInfo { blockId?: string; task: string; message: str
 export interface Callbacks {
   onBlocks?(blocks: string[]): void; onState?(s: ProgState, error?: RuntimeErrorInfo): void; onAction?(r: ActionRecord): void;
   onPause?(reason: 'user' | 'breakpoint' | 'step', blockId?: string, task?: string): void;
+  /** A loop body is about to run (first entry or next iteration). depth = number of enclosing loops (0 = outermost). Used for cycle-time measurement. */
+  onIteration?(blockId: string, depth: number, time: number): void;
 }
 export interface Snapshot {
   state: ProgState; time: number; error?: RuntimeErrorInfo;
@@ -205,6 +207,7 @@ export class Interpreter {
     this.pausedAt = { task: t.name, id: ins.id }; t.current = ins; this.emitBlocks(); this.setState('paused'); this.cb.onPause?.(reason, ins.blockId, t.name);
     return true;
   }
+  private iter(t: Task, blockId: string): void { this.cb.onIteration?.(blockId, t.stack.filter((f) => f.kind === 'loop').length - 1, this.time); }
   private callDepth(t: Task): number { return t.stack.filter((f) => f.kind === 'proc').length; }
 
   // ---------- waits ----------
@@ -261,18 +264,18 @@ export class Interpreter {
         for (const b of i.branches) if (bool(b.cond, 'Điều kiện If')) { if (b.body.length) t.stack.push({ instrs: b.body, pc: 0, kind: 'block' }); return; }
         if (i.else?.length) t.stack.push({ instrs: i.else, pc: 0, kind: 'block' }); return;
       }
-      case 'WHILE': if (bool(i.cond, 'Điều kiện While') && i.body.length) t.stack.push({ instrs: i.body, pc: 0, kind: 'loop', loop: { type: 'while', ins: i } }); return;
-      case 'REPEAT': { const n = numv(i.count, 'Số lần lặp'); if (n >= 1 && i.body.length) t.stack.push({ instrs: i.body, pc: 0, kind: 'loop', loop: { type: 'repeat', remaining: Math.floor(n) } }); return; }
+      case 'WHILE': if (bool(i.cond, 'Điều kiện While') && i.body.length) t.stack.push({ instrs: i.body, pc: 0, kind: 'loop', loop: { type: 'while', ins: i }, callBlock: i.blockId }); this.iter(t, i.blockId); return;
+      case 'REPEAT': { const n = numv(i.count, 'Số lần lặp'); if (n >= 1 && i.body.length) t.stack.push({ instrs: i.body, pc: 0, kind: 'loop', loop: { type: 'repeat', remaining: Math.floor(n) }, callBlock: i.blockId }); this.iter(t, i.blockId); return; }
       case 'FOR': {
         const from = numv(i.from, 'Giá trị bắt đầu'), to = numv(i.to, 'Giá trị kết thúc'), by = numv(i.by, 'Bước');
         if (by === 0) throw new RuntimeError('Bước vòng For bằng 0', i.blockId);
         this.setVar(t, i.name, from);
-        if ((by > 0 ? from <= to : from >= to) && i.body.length) t.stack.push({ instrs: i.body, pc: 0, kind: 'loop', loop: { type: 'for', ins: i, to, by } });
+        if ((by > 0 ? from <= to : from >= to) && i.body.length) t.stack.push({ instrs: i.body, pc: 0, kind: 'loop', loop: { type: 'for', ins: i, to, by }, callBlock: i.blockId }); this.iter(t, i.blockId);
         return;
       }
       case 'FOREACH': {
         const l = ev(i.list); if (!Array.isArray(l)) throw new RuntimeError('For Each cần danh sách', i.blockId);
-        if (l.length && i.body.length) { this.setVar(t, i.name, l[0]!); t.stack.push({ instrs: i.body, pc: 0, kind: 'loop', loop: { type: 'foreach', ins: i, list: l, idx: 0 } }); }
+        if (l.length && i.body.length) { this.setVar(t, i.name, l[0]!); t.stack.push({ instrs: i.body, pc: 0, kind: 'loop', loop: { type: 'foreach', ins: i, list: l, idx: 0 }, callBlock: i.blockId }); this.iter(t, i.blockId); }
         return;
       }
       case 'BREAK': for (;;) { const f = t.stack.pop(); if (!f || f.kind === 'proc') throw new RuntimeError('Break nằm ngoài vòng lặp', i.blockId); if (f.kind === 'loop') return; }
@@ -378,7 +381,7 @@ export class Interpreter {
       else if (L.type === 'repeat') again = --L.remaining > 0;
       else if (L.type === 'for') { const cur = this.lookup(t, L.ins.name); const nx = (typeof cur === 'number' ? cur : 0) + L.by; this.setVar(t, L.ins.name, nx); again = L.by > 0 ? nx <= L.to : nx >= L.to; }
       else { L.idx++; again = L.idx < L.list.length; if (again) this.setVar(t, L.ins.name, L.list[L.idx]!); }
-      if (again) f.pc = 0; else t.stack.pop();
+      if (again) { f.pc = 0; this.iter(t, f.callBlock!); } else t.stack.pop();
     } catch (e) { this.failGeneric(e, t, t.current); }
   }
   private killTask(k: Task): void {

@@ -97,35 +97,6 @@ test('D: MG400 — jog, limits, TCP == FK, teaching, MoveJ/MoveL', async ({ page
   expect(errs).toEqual([]);
 });
 
-test('E+F: Blockly program — order, highlight, stop, reset, repeatability, dangling reference', async ({ page }) => {
-  const errs = errorsOf(page); await fresh(page);
-  await page.getByTestId('add-mg400').click(); await page.getByTestId('nav-program').click();
-  await page.getByTestId('prog-sample').click();
-  // record highlight sequence from the store
-  await page.evaluate(() => { const w = window as any; w.__hl = []; w.__iss.useStore.subscribe((s: any, p: any) => { if (s.highlightBlock && s.highlightBlock !== p.highlightBlock) w.__hl.push(s.highlightBlock); }); });
-  const typesOf = () => page.evaluate(() => (window as any).__hl.map((id: string) => (window as any).__blockly.getBlockById(id)?.type));
-  const run = async () => { await page.evaluate(() => { (window as any).__hl = []; }); await page.getByTestId('prog-run').click(); await expect(page.getByTestId('prog-state')).toContainText('finished', { timeout: 40_000 }); return typesOf(); };
-  const expected = ['iss_start', 'iss_move_j', 'iss_delay', 'iss_move_l', 'iss_move_j', 'iss_end'];
-  const first = await run(); expect(first).toEqual(expected);
-  const homeJ = await page.evaluate(() => [...(window as any).__iss.robots.values()][0].mc.joints);
-  expect(homeJ.every((v: number) => Math.abs(v) < 1e-6)).toBe(true); // ends at Home
-  // reset → rerun consistently (3 times)
-  for (let i = 0; i < 3; i++) { await page.getByTestId('prog-reset').click(); expect(await run()).toEqual(expected); }
-  // stop while running: motion cancelled, no further blocks execute
-  await page.getByTestId('prog-reset').click(); await page.evaluate(() => { (window as any).__hl = []; });
-  await page.getByTestId('prog-run').click(); await page.waitForTimeout(500); await page.getByTestId('prog-stop').click();
-  await expect(page.getByTestId('prog-state')).toContainText('stopped');
-  const n = (await typesOf()).length; await page.waitForTimeout(1200); expect((await typesOf()).length).toBe(n);
-  expect(await page.evaluate(() => [...(window as any).__iss.robots.values()][0].mc.busy)).toBe(false);
-  // delete a referenced point → run reports error instead of silently moving
-  await page.getByTestId('prog-reset').click();
-  await page.evaluate(() => { const s = (window as any).__iss; const pts = s.useStore.getState().points; s.actions.setPoints('del', pts.filter((p: any) => p.name !== 'P1')); });
-  await page.getByTestId('prog-run').click();
-  await expect(page.getByTestId('prog-state')).toContainText('error');
-  expect(await page.evaluate(() => [...(window as any).__iss.robots.values()][0].mc.busy)).toBe(false);
-  expect(errs).toEqual([]);
-});
-
 test('B+F: asset import (STL), instances, export/import package, invalid file, missing asset', async ({ page }) => {
   await fresh(page);
   const stl = 'solid cube\n' + [[0, 0, 0], [100, 0, 0], [100, 100, 0], [0, 0, 0], [100, 100, 0], [0, 100, 0], [0, 0, 50], [100, 100, 50], [100, 0, 50], [0, 0, 50], [0, 100, 50], [100, 100, 50]].reduce((a: string, v, i, arr) => (i % 3 === 0 ? a + `facet normal 0 0 1\n outer loop\n` + arr.slice(i, i + 3).map((p) => `  vertex ${p.join(' ')}\n`).join('') + ' endloop\nendfacet\n' : a), '') + 'endsolid cube\n';

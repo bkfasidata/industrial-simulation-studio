@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { DeviceDefinitionSchema } from '@iss/device-engine';
 
-export const CURRENT_SCHEMA_VERSION = 1;
+export const CURRENT_SCHEMA_VERSION = 2;
 const vec3 = z.tuple([z.number(), z.number(), z.number()]);
 const quat = z.tuple([z.number(), z.number(), z.number(), z.number()]);
 
@@ -26,6 +26,12 @@ export const TeachingPointSchema = z.object({
   id: z.string(), name: z.string(), deviceId: z.string(),
   joints: z.array(z.number()), cartesian: z.array(z.number()).length(4), frameId: z.string().nullable(),
 });
+export const ProgramRecordSchema = z.object({
+  id: z.string(), name: z.string(), main: z.boolean().default(false),
+  /** Blockly serialization (Blockly.serialization.workspaces.save) — the ONLY source of truth; IR is always re-derived. */
+  workspace: z.unknown(), breakpoints: z.array(z.string()).default([]),
+});
+export const IoConfigSchema = z.object({ connections: z.array(z.object({ from: z.string(), to: z.string() })).default([]), signalNames: z.record(z.string()).default({}) });
 export const FrameSchema = z.object({ id: z.string(), name: z.string(), parentId: z.string().nullable(), position: vec3, rotation: quat });
 
 export const ProjectSchema = z.object({
@@ -37,10 +43,13 @@ export const ProjectSchema = z.object({
   frames: z.array(FrameSchema).default([]),
   teachingPoints: z.array(TeachingPointSchema).default([]),
   camera: z.object({ position: vec3, target: vec3, orthographic: z.boolean() }).default({ position: [900, -900, 700], target: [0, 0, 100], orthographic: false }),
-  program: z.unknown().optional(), // Blockly workspace JSON
+  /** Phase 2: multiple programs (one Main, others Subprograms whose functions/tasks/events are merged at compile time). */
+  programs: z.array(ProgramRecordSchema).default([]),
+  ioConfig: IoConfigSchema.default({ connections: [], signalNames: {} }),
   simulation: z.object({ initialJoints: z.record(z.array(z.number())).default({}) }).default({ initialJoints: {} }),
 });
 export type Project = z.infer<typeof ProjectSchema>;
+export type ProgramRecord = z.infer<typeof ProgramRecordSchema>;
 export type SceneObjectData = z.infer<typeof SceneObjectSchema>;
 export type AssetRef = z.infer<typeof AssetRefSchema>;
 export type TeachingPoint = z.infer<typeof TeachingPointSchema>;

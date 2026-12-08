@@ -3,15 +3,18 @@ import { DockviewReact, type DockviewApi, type DockviewReadyEvent, type IDockvie
 import { MousePointer2, Move3d, Rotate3d, Scale3d, Ruler, Magnet, Undo2, Redo2, Save, FolderOpen, FilePlus, Download, Upload, Maximize, Home, Sun, Moon, Box as BoxIcon } from 'lucide-react';
 import { logger } from '@iss/core';
 import { actions, history, snapshotProject, useHistoryVersion, useStore, type Tool } from './state/store';
-import { deleteProject, exportPackage, importPackage, listRecent, openProject, restoreLast, saveAs, saveProject, startAutosave, type RecentEntry } from './state/persist';
-import { flushSimToStore, robots, resetProgram } from './state/sim';
+import { deleteProject, exportPackage, importPackage, listRecent, openExample, openProject, restoreLast, saveAs, saveProject, startAutosave, type RecentEntry } from './state/persist';
+import { flushSimToStore } from './state/sim';
 import { Viewport } from './components/Viewport';
 import { LibraryPanel } from './components/LibraryPanel';
 import { SceneTreePanel } from './components/SceneTreePanel';
 import { PropertiesPanel } from './components/PropertiesPanel';
 import { RobotPanel } from './components/RobotPanel';
-import { BlocksPanel } from './components/BlocksPanel';
-import { ConsolePanel, StatusPanel, SimPanel, MeasurePanel } from './components/BottomPanel';
+import { StudioPanel } from './components/StudioPanel';
+import { InspectorPanel } from './components/InspectorPanel';
+import { IoPanel } from './components/IoPanel';
+import { ALL_EXAMPLES } from '@iss/simulation-engine';
+import { ConsolePanel, SimPanel, MeasurePanel } from './components/BottomPanel';
 import { BuilderDialog } from './components/BuilderDialog';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { fitAll, focusObjects, setView, type ViewName } from './components/viewApi';
@@ -20,10 +23,10 @@ const builderOpen = { open: () => {} };
 const wrap = (C: () => JSX.Element | null, name: string) => () => <ErrorBoundary name={name}><C /></ErrorBoundary>;
 const COMPONENTS: Record<string, React.FunctionComponent<IDockviewPanelProps>> = {
   viewport: wrap(Viewport, 'viewport'), library: wrap(() => <LibraryPanel openBuilder={() => builderOpen.open()} />, 'library'), tree: wrap(SceneTreePanel, 'tree'),
-  props: wrap(PropertiesPanel, 'props'), robot: wrap(RobotPanel, 'robot'), blocks: wrap(BlocksPanel, 'blocks'),
-  console: wrap(() => <ConsolePanel />, 'console'), warnings: wrap(() => <ConsolePanel only="warn" />, 'warn'), status: wrap(StatusPanel, 'status'), sim: wrap(SimPanel, 'sim'), measure: wrap(MeasurePanel, 'measure'),
+  props: wrap(PropertiesPanel, 'props'), robot: wrap(RobotPanel, 'robot'), studio: wrap(StudioPanel, 'studio'), inspector: wrap(InspectorPanel, 'inspector'), io: wrap(IoPanel, 'io'),
+  console: wrap(() => <ConsolePanel />, 'console'), warnings: wrap(() => <ConsolePanel only="warn" />, 'warn'), sim: wrap(SimPanel, 'sim'), measure: wrap(MeasurePanel, 'measure'),
 };
-const TITLES: Record<string, string> = { viewport: 'Không gian 3D', library: 'Thư viện', tree: 'Scene Tree', props: 'Thuộc tính', robot: 'Điều khiển robot', blocks: 'Lập trình Blockly', console: 'Console', warnings: 'Cảnh báo', status: 'Trạng thái thiết bị', sim: 'Mô phỏng', measure: 'Đo lường' };
+const TITLES: Record<string, string> = { viewport: 'Không gian 3D', library: 'Thư viện', tree: 'Scene Tree', props: 'Thuộc tính', robot: 'Điều khiển robot', studio: 'Lập trình Blockly', inspector: 'Kiểm tra trạng thái', io: 'I/O Mapping', console: 'Console', warnings: 'Cảnh báo', sim: 'Mô phỏng', measure: 'Đo lường' };
 
 function TB({ icon, label, on, onClick, disabled, id }: { icon: JSX.Element; label: string; on?: boolean; onClick: () => void; disabled?: boolean; id?: string }) {
   return <button className={`btn ${on ? 'btn-on' : ''}`} title={label} aria-label={label} data-testid={id} disabled={disabled} onClick={onClick}>{icon}</button>;
@@ -40,6 +43,8 @@ function ProjectDialog({ onClose }: { onClose: () => void }) {
       <button className="btn" onClick={async () => { const b = await exportPackage(); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `${useStore.getState().meta.name}.issproj`; a.click(); }}><Download size={12} />Export gói</button>
       <button className="btn" onClick={() => file.current?.click()}><Upload size={12} />Import gói</button>
       <input ref={file} type="file" accept=".issproj,.zip" hidden data-testid="import-proj" onChange={async (e) => { const f = e.target.files?.[0]; if (f && await importPackage(f)) onClose(); }} /></div>
+    <h4 className="lbl mb-1">Ví dụ có sẵn (mở rồi chỉnh sửa tự do)</h4>
+    <div className="mb-2">{ALL_EXAMPLES().map((e) => <button key={e.id} className="btn w-full mb-1 !justify-start" data-testid={`example-${e.id}`} title={e.description} onClick={async () => { if (await openExample(e.id)) onClose(); }}>{e.title}</button>)}</div>
     <h4 className="lbl mb-1">Dự án gần đây</h4>
     <div className="max-h-60 overflow-auto">{recent.map((r) => <div key={r.id} className="flex items-center gap-1 mb-1" data-testid="recent-row"><span className="flex-1 truncate">{r.name} <span className="lbl">{new Date(r.updatedAt).toLocaleString()}</span></span><button className="btn" onClick={async () => { if (await openProject(r.id)) onClose(); }}>Mở</button><button className="btn" onClick={async () => { await deleteProject(r.id); setRecent(await listRecent()); }}>Xóa</button></div>)}{!recent.length && <div className="lbl">Chưa có.</div>}</div>
     <div className="flex justify-end mt-2"><button className="btn" onClick={onClose}>Đóng</button></div></div></div>;
@@ -87,9 +92,9 @@ export function App() {
     e.api.addPanel({ id: 'tree', component: 'tree', title: TITLES.tree!, position: { referencePanel: 'library', direction: 'below' }, initialHeight: 260 });
     e.api.addPanel({ id: 'props', component: 'props', title: TITLES.props!, position: { referencePanel: 'viewport', direction: 'right' }, initialWidth: 340 });
     e.api.addPanel({ id: 'robot', component: 'robot', title: TITLES.robot!, position: { referencePanel: 'props', direction: 'within' } });
-    e.api.addPanel({ id: 'blocks', component: 'blocks', title: TITLES.blocks!, position: { referencePanel: 'props', direction: 'within' }, renderer: 'always' });
+    e.api.addPanel({ id: 'studio', component: 'studio', title: TITLES.studio!, position: { referencePanel: 'props', direction: 'within' }, renderer: 'always' });
     e.api.addPanel({ id: 'console', component: 'console', title: TITLES.console!, position: { referencePanel: 'viewport', direction: 'below' }, initialHeight: 190 });
-    for (const id of ['warnings', 'status', 'sim', 'measure']) e.api.addPanel({ id, component: id, title: TITLES[id]!, position: { referencePanel: 'console', direction: 'within' } });
+    for (const id of ['warnings', 'inspector', 'io', 'sim', 'measure']) e.api.addPanel({ id, component: id, title: TITLES[id]!, position: { referencePanel: 'console', direction: 'within' } });
     e.api.getPanel('console')?.api.setActive(); e.api.getPanel('props')?.api.setActive();
     (window as unknown as { __dock: DockviewApi }).__dock = e.api;
   };
@@ -97,8 +102,8 @@ export function App() {
   const nav = (w: typeof s.workspace) => {
     actions.setUi({ workspace: w });
     if (w === 'project') setDialog('project'); else if (w === 'settings') setDialog('settings');
-    else if (w === 'design') { activate('props'); activate('library'); api.current?.getPanel('props')?.group.api.setSize({ width: 340 }); } else if (w === 'program') { activate('blocks'); activate('console'); api.current?.getPanel('blocks')?.group.api.setSize({ width: 620 }); }
-    else if (w === 'simulate') { activate('robot'); activate('sim'); } else if (w === 'library') activate('library');
+    else if (w === 'design') { activate('props'); activate('library'); api.current?.getPanel('props')?.group.api.setSize({ width: 340 }); } else if (w === 'program') { activate('studio'); activate('inspector'); api.current?.getPanel('studio')?.group.api.setSize({ width: 620 }); }
+    else if (w === 'simulate') { activate('robot'); activate('io'); } else if (w === 'library') activate('library');
   };
   const tool = (t: Tool, label: string, icon: JSX.Element, id: string) => <TB id={id} icon={icon} label={label} on={s.tool === t} onClick={() => actions.setUi({ tool: t })} />;
   const NAV: [typeof s.workspace, string][] = [['project', 'Dự án'], ['design', 'Thiết kế'], ['program', 'Lập trình'], ['simulate', 'Mô phỏng'], ['library', 'Thư viện thiết bị'], ['settings', 'Cài đặt']];
@@ -130,6 +135,10 @@ export function App() {
         <label className="flex items-center gap-1"><input type="checkbox" checked={s.showBBox} onChange={(e) => actions.setUi({ showBBox: e.target.checked })} />BBox</label>
         <TB icon={s.dark ? <Sun size={14} /> : <Moon size={14} />} label="Light/Dark" id="tb-theme" onClick={() => actions.setUi({ dark: !s.dark })} />
       </div>
+      {s.workspace === 'program' && <div className="flex items-center gap-1 px-2 py-0.5 bg-panel border-b border-line" data-testid="layout-bar"><span className="lbl">Bố cục:</span>
+        <button className="btn" data-testid="layout-blockly" onClick={() => { api.current?.exitMaximizedGroup(); api.current?.getPanel('studio')?.api.maximize(); }}>Blockly toàn màn hình</button>
+        <button className="btn" data-testid="layout-split" onClick={() => { api.current?.exitMaximizedGroup(); activate('studio'); api.current?.getPanel('studio')?.group.api.setSize({ width: 760 }); }}>Chia đôi Blockly | 3D</button>
+        <button className="btn" data-testid="layout-3d" onClick={() => { api.current?.exitMaximizedGroup(); api.current?.getPanel('viewport')?.api.maximize(); }}>3D toàn màn hình</button></div>}
       <div className="flex-1 min-h-0">
         <DockviewReact className={s.dark ? 'dockview-theme-dark' : 'dockview-theme-light'} components={COMPONENTS} onReady={onReady} />
       </div>
@@ -139,4 +148,4 @@ export function App() {
     </div>
   );
 }
-void robots; void resetProgram; void snapshotProject;
+void snapshotProject;

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { quat, type Vec3 } from '@iss/core';
 import { Box3 } from 'three';
 import { actions, useStore } from '../state/store';
-import { devices, useSim } from '../state/sim';
+import { devices, robots, startManual, useSim } from '../state/sim';
 import { objRefs, worldBox } from './viewApi';
 
 function Num({ v, onChange, step = 1, testid }: { v: number; onChange: (n: number) => void; step?: number; testid?: string }) {
@@ -43,13 +43,27 @@ export function PropertiesPanel() {
       {o.kind !== 'group' && <div className="sec"><h4>Màu</h4><input type="color" value={o.color ?? '#6d8fc7'} onChange={(e) => actions.patch(o.id, { color: e.target.value }, 'Đổi màu')} /></div>}
       {def && dev && <div className="sec" data-testid="device-panel"><h4>Thiết bị: {def.name}</h4>
         {def.joints.map((j) => <div key={j.id} className="lbl" data-testid={`joint-${j.id}`}>{j.name}: {(dev.resolvedJoints()[j.id] ?? 0).toFixed(2)} {j.type === 'prismatic' || (j.type === 'mimic') ? 'mm' : '°'}{j.limits ? ` [${j.limits.min}, ${j.limits.max}]` : ''}</div>)}
-        <div className="flex flex-wrap gap-1 mt-1">{def.actions.map((a) => <button key={a.id} className="btn" data-testid={`action-${a.id}`} onClick={() => { const h = dev.start(a.id, {}); if (h.status === 'error') alert(h.error); }}>{a.name}</button>)}<button className="btn" onClick={() => dev.cancel()}>Hủy</button></div>
-        {def.actions.some((a) => a.params.some((p) => p.name === 'value')) && <ParamAction dev={dev} def={def} />}</div>}
+        <div className="flex flex-wrap gap-1 mt-1">{def.actions.map((a) => <button key={a.id} className="btn" data-testid={`action-${a.id}`} onClick={() => { const e = startManual(o.id, a.id); if (e) alert(e); }}>{a.name}</button>)}<button className="btn" onClick={() => dev.cancel()}>Hủy</button></div>
+        {def.actions.some((a) => a.params.some((p) => p.name === 'value')) && <ParamAction id={o.id} def={def} />}</div>}
+      {o.kind === 'primitive' && <div className="sec"><label><input type="checkbox" data-testid="prop-product" checked={!!o.product} onChange={() => actions.patch(o.id, { product: o.product ? undefined : { graspable: true } }, 'Đánh dấu sản phẩm')} /> Sản phẩm (gắp được / băng tải vận chuyển / cảm biến phát hiện)</label></div>}
+      {def && o.device && <DeviceParams objId={o.id} def={def} params={o.device.params} />}
       <div className="sec lbl">{void objRefs}{void Box3}Gizmo: dùng thanh công cụ (Move/Rotate/Scale). Phím tắt: W/E/R, Del, Ctrl+Z/Y, Ctrl+D, F.</div>
     </div>
   );
 }
-function ParamAction({ dev, def }: { dev: NonNullable<ReturnType<typeof devices.get>>; def: import('@iss/device-engine').DeviceDefinition }) {
+function ParamAction({ id, def }: { id: string; def: import('@iss/device-engine').DeviceDefinition }) {
   const [v, setV] = useState(0);
-  return <div className="flex gap-1 mt-1"><input className="inp" type="number" value={v} onChange={(e) => setV(Number(e.target.value))} />{def.actions.filter((a) => a.params.some((p) => p.name === 'value')).map((a) => <button key={a.id} className="btn" onClick={() => { const h = dev.start(a.id, { value: v }); if (h.status === 'error') alert(h.error); }}>{a.name}</button>)}</div>;
+  return <div className="flex gap-1 mt-1"><input className="inp" type="number" value={v} onChange={(e) => setV(Number(e.target.value))} />{def.actions.filter((a) => a.params.some((p) => p.name === 'value')).map((a) => <button key={a.id} className="btn" onClick={() => { const e = startManual(id, a.id, { value: v }); if (e) alert(e); }}>{a.name}</button>)}</div>;
+}
+
+/** Per-instance device parameters (override the definition's defaults). Gripper mount = which robot carries it. */
+function DeviceParams({ objId, def, params }: { objId: string; def: import('@iss/device-engine').DeviceDefinition; params?: Record<string, number | string | boolean> }) {
+  const objs = useStore((s) => s.objects);
+  const set = (k: string, v: number | string | boolean) => { const o = useStore.getState().objects[objId]!; actions.patch(objId, { device: { ...o.device!, params: { ...(o.device!.params ?? {}), [k]: v } } }, 'Đổi tham số thiết bị'); };
+  const entries = Object.entries(def.parameters).filter(([k]) => k !== 'mountRobot');
+  const robotIds = [...robots.keys()];
+  return <div className="sec" data-testid="device-params"><h4>Tham số thiết bị</h4>
+    {def.type === 'gripper' && <label className="block mb-1">Gắn vào robot <select className="inp" data-testid="param-mount" value={String(params?.mountRobot ?? def.parameters.mountRobot ?? '')} onChange={(e) => set('mountRobot', e.target.value)}><option value="">(tự chọn robot đầu tiên)</option>{robotIds.map((r) => <option key={r} value={r}>{objs[r]?.name ?? r}</option>)}</select></label>}
+    {entries.map(([k, dv]) => { const cur = params?.[k] ?? dv; return <label key={k} className="flex items-center gap-1 mb-1"><span className="w-24 truncate" title={k}>{k}</span>{typeof dv === 'boolean' ? <input type="checkbox" checked={!!cur} onChange={(e) => set(k, e.target.checked)} /> : typeof dv === 'number' ? <input className="inp" type="number" value={Number(cur)} onChange={(e) => set(k, Number(e.target.value))} /> : <input className="inp" value={String(cur)} onChange={(e) => set(k, e.target.value)} />}</label>; })}
+  </div>;
 }

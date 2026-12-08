@@ -4,7 +4,7 @@ import { OrbitControls, TransformControls, Grid, GizmoHelper, GizmoViewport, Per
 import { Vector3, type Object3D } from 'three';
 import { logger } from '@iss/core';
 import { useStore, actions } from '../state/store';
-import { frame, syncSimWithScene } from '../state/sim';
+import { frame, startSceneSync, syncSimWithScene } from '../state/sim';
 import { SceneRoot } from './SceneObjects';
 import { objRefs, view } from './viewApi';
 import { useMeasure } from './measure';
@@ -53,7 +53,7 @@ export function Viewport() {
   const ortho = useStore((s) => s.camera.orthographic); const dark = useStore((s) => s.dark);
   const [ctxKey, setCtxKey] = useState(0); const [lost, setLost] = useState(false);
   const cam = useStore((s) => s.camera); const startPos = useRef(cam.position);
-  useEffect(() => { syncSimWithScene(); return useStore.subscribe((s, p) => { if (s.objects !== p.objects) syncSimWithScene(); }); }, []);
+  useEffect(() => { syncSimWithScene(true); startSceneSync(); }, []);
   return (
     <div className="relative w-full h-full" data-testid="viewport" onDragOver={(e) => e.preventDefault()}>
       <Canvas key={ctxKey} frameloop="always" dpr={[1, 2]} gl={{ antialias: true, preserveDrawingBuffer: true }} onPointerMissed={() => { if (useStore.getState().tool !== 'measure') actions.select([]); }}

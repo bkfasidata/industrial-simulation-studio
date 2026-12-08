@@ -1,6 +1,8 @@
 import { get as idbGet, set as idbSet, del as idbDel } from 'idb-keyval';
 import { logger } from '@iss/core';
-import { loadProject, packProject, unpackProject, missingAssets, type Project } from '@iss/project-manager';
+import { loadProject, packProject, unpackProject, missingAssets, emptyProject, type Project } from '@iss/project-manager';
+import { newId } from '@iss/core';
+import { ALL_EXAMPLES } from '@iss/simulation-engine';
 import { actions, snapshotProject, useStore } from './store';
 import { flushSimToStore, syncSimWithScene } from './sim';
 import { listAssetIds, loadAssetBytes, saveAssetBytes, invalidateTemplate, missing } from './assets';
@@ -16,7 +18,7 @@ export async function saveProject(): Promise<void> {
   useStore.setState({ dirty: false }); logger.info('project', `Đã lưu "${p.meta.name}"`);
 }
 export async function applyProject(p: Project): Promise<void> {
-  actions.replaceAll(p); syncSimWithScene();
+  actions.replaceAll(p); syncSimWithScene(true);
   const have = await listAssetIds(); p.assets.forEach((a) => invalidateTemplate(a.id));
   const miss = missingAssets(p, have);
   miss.forEach((m) => missing.add(m));
@@ -48,4 +50,13 @@ let timer: number | undefined;
 export function startAutosave(): void {
   if (timer) return;
   timer = window.setInterval(() => { if (useStore.getState().dirty) saveProject().catch((e) => logger.error('project', 'Autosave lỗi: ' + e)); }, 3000);
+}
+
+/** Open one of the built-in example projects (real scene + editable Blockly program). */
+export async function openExample(id: string): Promise<boolean> {
+  const ex = ALL_EXAMPLES().find((e) => e.id === id); if (!ex) return false;
+  const p = emptyProject(newId('proj'), ex.title);
+  p.objects = ex.objects; p.deviceDefinitions = ex.deviceDefs; p.teachingPoints = ex.points;
+  p.programs = [{ id: 'prog_main', name: 'Main', main: true, workspace: ex.workspace, breakpoints: [] }]; p.ioConfig = { connections: ex.connections, signalNames: {} };
+  await applyProject(p); logger.info('project', `Đã mở ví dụ "${ex.title}"`); return true;
 }

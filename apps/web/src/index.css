@@ -14,3 +14,12 @@ button { cursor:pointer; }
 .dockview-theme-dark { --dv-group-view-background-color: var(--panel2); --dv-tabs-and-actions-container-background-color: var(--panel2); --dv-activegroup-visiblepanel-tab-background-color: var(--panel); --dv-inactivegroup-visiblepanel-tab-background-color: var(--panel2); --dv-activegroup-hiddenpanel-tab-background-color: var(--panel2); --dv-inactivegroup-hiddenpanel-tab-background-color: var(--panel2); --dv-tab-divider-color: var(--line); --dv-separator-border: var(--line); --dv-activegroup-visiblepanel-tab-color: var(--ink); --dv-activegroup-hiddenpanel-tab-color: var(--mute); --dv-inactivegroup-visiblepanel-tab-color: var(--ink); --dv-inactivegroup-hiddenpanel-tab-color: var(--mute); }
 .dockview-theme-light { --dv-group-view-background-color: var(--panel2); --dv-tabs-and-actions-container-background-color: var(--panel2); --dv-activegroup-visiblepanel-tab-background-color: var(--panel); --dv-inactivegroup-visiblepanel-tab-background-color: var(--panel2); --dv-separator-border: var(--line); --dv-tab-divider-color: var(--line); }
 .scroll { overflow:auto; height:100%; }
+.iss-error > .blocklyPath { stroke: #ff3b3b !important; stroke-width: 3px !important; }
+.iss-warning > .blocklyPath { stroke: #e5a000 !important; stroke-width: 2px !important; }
+.iss-bp > .blocklyPath { stroke: #ff8c00 !important; stroke-width: 3px !important; stroke-dasharray: 7 4; }
+.blocklyToolboxDiv { background: var(--panel2) !important; color: var(--ink) !important; }
+.blocklyToolboxCategory .blocklyTreeLabel, .blocklyTreeLabel { color: var(--ink) !important; }
+.blocklyTreeRow { height: 26px !important; line-height: 26px !important; }
+.blocklyTreeSelected .blocklyTreeLabel { color: #fff !important; }
+.blocklyMainBackground { fill: var(--panel) !important; }
+.blocklyFlyoutBackground { fill: var(--panel2) !important; }

@@ -5,6 +5,7 @@ import { quat } from '@iss/core';
 import { actions, useStore } from '../state/store';
 import { importAssetFile } from '../state/assets';
 import { MG400_DEF_ID } from '../state/sim';
+import { createConveyorDefinition, createCylinderDefinition, createProductSourceDefinition, createSensorDefinition, createWorkcellGripperDefinition, type DeviceDefinition } from '@iss/device-engine';
 import type { SceneObjectData } from '@iss/project-manager';
 
 type Shape = NonNullable<SceneObjectData['primitive']>['shape'];
@@ -29,6 +30,20 @@ export function addRobot() {
   actions.addObject({ name: `MG400 ${n + 1}`, kind: 'device', position: [n * 600, 0, 0], device: { definitionId: MG400_DEF_ID, jointValues: {}, robotJoints: [0, 0, 0, 0] } });
 }
 
+const TEMPLATES: { id: string; label: string; make: () => DeviceDefinition }[] = [
+  { id: 'tpl_conveyor', label: 'Băng tải', make: () => createConveyorDefinition({ id: 'tpl_conveyor', lengthMm: 300, widthMm: 100, heightMm: 175 }) },
+  { id: 'tpl_sensor', label: 'Cảm biến (vùng phát hiện)', make: () => createSensorDefinition({ id: 'tpl_sensor', zoneMm: [20, 20, 30] }) },
+  { id: 'tpl_gripper', label: 'Tay kẹp (2 ngón)', make: () => createWorkcellGripperDefinition({ id: 'tpl_gripper', tipZ: -20 }) },
+  { id: 'tpl_vacuum', label: 'Giác hút chân không', make: () => createWorkcellGripperDefinition({ id: 'tpl_vacuum', vacuum: true, tipZ: -20 }) },
+  { id: 'tpl_cylinder', label: 'Xi lanh khí nén 80 mm', make: () => createCylinderDefinition({ id: 'tpl_cylinder', name: 'Xi lanh 80', strokeMm: 80 }) },
+  { id: 'tpl_source', label: 'Nguồn sản phẩm (Spawn)', make: () => createProductSourceDefinition({ id: 'tpl_source' }) },
+];
+export function addTemplateDevice(id: string) {
+  const t = TEMPLATES.find((x) => x.id === id)!; const st = useStore.getState(); const def = st.deviceDefs.find((d) => d.id === id) ?? t.make();
+  if (!st.deviceDefs.some((d) => d.id === id)) actions.addDeviceDef(def);
+  const n = Object.values(useStore.getState().objects).filter((o) => o.device?.definitionId === id).length;
+  actions.addObject({ name: `${def.name}${n ? ' ' + (n + 1) : ''}`, kind: 'device', rotation: idq, position: [300 + n * 120, -300, 0], device: { definitionId: id, jointValues: {} } });
+}
 export function LibraryPanel({ openBuilder }: { openBuilder: () => void }) {
   const [q, setQ] = useState(''); const fileRef = useRef<HTMLInputElement>(null); const [msg, setMsg] = useState('');
   const assets = useStore((s) => s.assets); const defs = useStore((s) => s.deviceDefs);
@@ -41,6 +56,8 @@ export function LibraryPanel({ openBuilder }: { openBuilder: () => void }) {
       <div className="sec"><h4>Thiết bị</h4>
         {match('robot dobot mg400') && <button className="btn w-full mb-1" data-testid="add-mg400" onClick={addRobot}><Bot size={14} />Robot DOBOT MG400 (URDF chính thức)</button>}
         {defs.filter((d) => match(d.name)).map((d) => <button key={d.id} className="btn w-full mb-1" onClick={() => actions.addObject({ name: d.name, kind: 'device', rotation: idq, position: [0, 0, 0], device: { definitionId: d.id, jointValues: {} } })}><Wrench size={14} />{d.name} <span className="lbl">({d.type})</span></button>)}
+        {TEMPLATES.filter((t) => match(t.label)).map((t) => <button key={t.id} className="btn w-full mb-1" data-testid={`add-${t.id}`} onClick={() => addTemplateDevice(t.id)}><Wrench size={14} />{t.label}</button>)}
+        <button className="btn w-full mb-1" data-testid="add-product" onClick={() => actions.addObject({ name: 'Sản phẩm', kind: 'primitive', primitive: { shape: 'box', size: [40, 40, 30] }, position: [300, 0, 15], rotation: idq, product: { graspable: true }, color: '#d04a3a' })}><Box size={14} />Sản phẩm (graspable)</button>
         <button className="btn w-full" data-testid="open-builder" onClick={openBuilder}><Wrench size={14} />Device Builder…</button></div>
       <div className="sec"><h4>Tài nguyên (asset)</h4>
         <button className="btn w-full mb-1" onClick={() => fileRef.current?.click()}><Upload size={14} />Nhập model (GLB/GLTF/STL/OBJ)</button>

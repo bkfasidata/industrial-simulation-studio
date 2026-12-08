@@ -36,6 +36,8 @@ export interface CustomBlockSpec {
  */
 export class BlockRegistry {
   private generated = new Map<string, DeviceBlockSpec>();
+  /** Specs of device types that disappeared: still resolvable so saved programs report "device removed" instead of "unknown block". */
+  private retained = new Map<string, DeviceBlockSpec>();
   private custom = new Map<string, CustomBlockSpec>();
   version = 0;
   private listeners = new Set<() => void>();
@@ -57,11 +59,13 @@ export class BlockRegistry {
     }
     const sig = (m: Map<string, DeviceBlockSpec>) => JSON.stringify([...m.entries()].sort());
     const changed = sig(next) !== sig(this.generated);
+    for (const [t, sp] of this.generated) if (!next.has(t)) this.retained.set(t, sp);
+    for (const t of next.keys()) this.retained.delete(t);
     this.generated = next; if (changed) { this.version++; this.listeners.forEach((l) => l()); }
     return changed;
   }
   registerCustom(spec: CustomBlockSpec): void { this.custom.set(spec.type, spec); this.version++; this.listeners.forEach((l) => l()); }
-  getDevice(type: string): DeviceBlockSpec | undefined { return this.generated.get(type); }
+  getDevice(type: string): DeviceBlockSpec | undefined { return this.generated.get(type) ?? this.retained.get(type); }
   getCustom(type: string): CustomBlockSpec | undefined { return this.custom.get(type); }
   allDevice(): DeviceBlockSpec[] { return [...this.generated.values()]; }
   allCustom(): CustomBlockSpec[] { return [...this.custom.values()]; }

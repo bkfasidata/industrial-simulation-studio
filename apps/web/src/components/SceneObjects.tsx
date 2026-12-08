@@ -5,7 +5,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { Line } from '@react-three/drei';
 import { useStore, actions } from '../state/store';
 import { getAssetTemplate, missing } from '../state/assets';
-import { MG400_DEF_ID } from '../state/sim';
+import { MG400_DEF_ID, sim } from '../state/sim';
 import { RobotView } from './RobotView';
 import { DeviceView } from './DeviceView';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -46,6 +46,11 @@ function SelectionBox({ target }: { target: Group | null }) {
   return target ? <primitive object={h} /> : null;
 }
 
+function SensorZone({ id, p }: { id: string; p: Record<string, number | string | boolean> }) {
+  const m = useState(() => ({ ref: null as Mesh | null }))[0];
+  useFrame(() => { const d = sim.workcell.devices.get(id); const mat = m.ref?.material as { color: { set(c: string): void } } | undefined; if (mat) mat.color.set(d?.getState('detected') ? '#2ecc71' : '#e5a000'); });
+  return <mesh ref={(r) => { m.ref = r; }} position={[Number(p.offsetX ?? 0), Number(p.offsetY ?? 0), Number(p.offsetZ ?? 0)]}><boxGeometry args={[Number(p.zoneX ?? 40), Number(p.zoneY ?? 40), Number(p.zoneZ ?? 40)]} /><meshBasicMaterial color="#e5a000" wireframe /></mesh>;
+}
 export function ObjectNode({ id }: { id: string }) {
   const o = useStore((s) => s.objects[id]);
   const kids = useStore(useShallow((s) => s.order.filter((c) => s.objects[c]?.parentId === id)));
@@ -53,6 +58,8 @@ export function ObjectNode({ id }: { id: string }) {
   const defs = useStore((s) => s.deviceDefs); const showLabels = useStore((s) => s.showLabels);
   const [grp, setGrp] = useState<Group | null>(null);
   useEffect(() => { if (grp) { objRefs.set(id, grp); grp.userData.id = id; } return () => { objRefs.delete(id); }; }, [grp, id]);
+  // objects driven by the simulation (products, a gripper mounted on a robot) follow the engine, not the stored transform
+  useFrame(() => { if (!grp || !useStore.getState().objects[id]) return; const d = sim.workcell.driven(id); if (d) { grp.position.set(d.pos[0], d.pos[1], d.pos[2]); grp.rotation.set(0, 0, d.yaw); } });
   if (!o) return null;
   const onClick = (e: ThreeEvent<MouseEvent>) => {
     const tool = useStore.getState().tool;
@@ -70,6 +77,7 @@ export function ObjectNode({ id }: { id: string }) {
         {o.kind === 'asset' && o.assetId && <AssetModel assetId={o.assetId} />}
         {o.kind === 'device' && o.device?.definitionId === MG400_DEF_ID && <RobotView id={id} />}
         {o.kind === 'device' && def && <DeviceView id={id} def={def} />}
+        {o.kind === 'device' && def?.type === 'sensor' && <SensorZone id={id} p={{ ...def.parameters, ...(o.device?.params ?? {}) }} />}
         {o.kind === 'frame' && <axesHelper args={[o.primitive?.size[0] ?? 100]} />}
         {o.kind === 'reference-point' && <mesh><sphereGeometry args={[5, 12, 12]} /><meshBasicMaterial color="#ffb020" /></mesh>}
       </ErrorBoundary>

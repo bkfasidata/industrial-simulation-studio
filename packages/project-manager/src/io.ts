@@ -2,7 +2,14 @@ import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { CURRENT_SCHEMA_VERSION, ProjectSchema, type Project } from './schema';
 
 /** schema N -> N+1 migrations. Add entries when CURRENT_SCHEMA_VERSION increases. */
-export const MIGRATIONS: Record<number, (raw: Record<string, unknown>) => Record<string, unknown>> = {};
+export const MIGRATIONS: Record<number, (raw: Record<string, unknown>) => Record<string, unknown>> = {
+  /** v1 (Phase 1) -> v2 (Phase 2): single `program` workspace becomes programs[0] (Main); I/O config added. */
+  1: (raw) => {
+    const { program, ...rest } = raw;
+    const programs = program ? [{ id: 'prog_main', name: 'Main', main: true, workspace: program, breakpoints: [] }] : [];
+    return { ...rest, programs, ioConfig: { connections: [], signalNames: {} } };
+  },
+};
 
 export type LoadResult =
   | { ok: true; project: Project; migratedFrom?: number }

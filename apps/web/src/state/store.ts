@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { CommandManager, newId, logger, quat, type Command, type Quat, type Vec3 } from '@iss/core';
-import { emptyProject, type AssetRef, type Project, type SceneObjectData, type TeachingPoint } from '@iss/project-manager';
+import { emptyProject, CURRENT_SCHEMA_VERSION, type AssetRef, type Project, type ProgramRecord, type SceneObjectData, type TeachingPoint } from '@iss/project-manager';
+import type { SetDiagnostic } from '@iss/simulation-engine';
 import type { DeviceDefinition } from '@iss/device-engine';
 
 export type Tool = 'select' | 'move' | 'rotate' | 'scale' | 'measure';
@@ -12,7 +13,9 @@ export interface SceneState {
   assets: AssetRef[];
   deviceDefs: DeviceDefinition[];
   points: TeachingPoint[];
-  program: unknown;
+  programs: ProgramRecord[]; activeProgramId: string;
+  connections: { from: string; to: string }[]; signalNames: Record<string, string>;
+  activeBlocks: string[]; diagnostics: SetDiagnostic[];
   camera: Project['camera'];
   tool: Tool; space: 'world' | 'local';
   snapOn: boolean; gridSnap: number; rotSnap: number;
@@ -22,7 +25,8 @@ export interface SceneState {
   workspace: 'project' | 'design' | 'program' | 'simulate' | 'library' | 'settings';
 }
 const initial = (): SceneState => ({
-  meta: emptyProject(newId('proj'), 'Dự án mới').meta, objects: {}, order: [], selection: [], assets: [], deviceDefs: [], points: [], program: undefined,
+  meta: emptyProject(newId('proj'), 'Dự án mới').meta, objects: {}, order: [], selection: [], assets: [], deviceDefs: [], points: [],
+  programs: [{ id: 'prog_main', name: 'Main', main: true, workspace: undefined, breakpoints: [] }], activeProgramId: 'prog_main', connections: [], signalNames: {}, activeBlocks: [], diagnostics: [],
   camera: { position: [900, -900, 700], target: [0, 0, 100], orthographic: false },
   tool: 'select', space: 'world', snapOn: false, gridSnap: 10, rotSnap: 15, wireframe: false, showBBox: false, showLabels: false,
   dark: true, dirty: false, rev: 0, highlightBlock: null, workspace: 'design',
@@ -145,11 +149,22 @@ export const actions = {
   addDeviceDef(d: DeviceDefinition) { cmds.execute(new SetList('Thêm định nghĩa thiết bị', 'deviceDefs', get().deviceDefs, [...get().deviceDefs.filter((x) => x.id !== d.id), d])); },
   setPoints(label: string, pts: TeachingPoint[]) { cmds.execute(new SetList(label, 'points', get().points, pts)); },
   setUi(p: Partial<SceneState>) { set(p); },
-  setProgram(p: unknown) { set((s) => ({ program: p, dirty: true, rev: s.rev + 1 })); },
+  // ----- programs (Blockly owns its own undo/redo; these are project-level operations) -----
+  setWorkspace(id: string, ws: unknown) { set((s) => ({ programs: s.programs.map((p) => (p.id === id ? { ...p, workspace: ws } : p)), dirty: true, rev: s.rev + 1 })); },
+  addProgram(name: string, main = false, workspace?: unknown): string { const id = newId('prog'); set((s) => ({ programs: [...(main ? s.programs.map((p) => ({ ...p, main: false })) : s.programs), { id, name, main, workspace, breakpoints: [] }], activeProgramId: id, dirty: true, rev: s.rev + 1 })); return id; },
+  renameProgram(id: string, name: string) { set((s) => ({ programs: s.programs.map((p) => (p.id === id ? { ...p, name } : p)), dirty: true, rev: s.rev + 1 })); },
+  duplicateProgram(id: string): string | null { const p = get().programs.find((x) => x.id === id); if (!p) return null; return actions.addProgram(p.name + ' (bản sao)', false, JSON.parse(JSON.stringify(p.workspace ?? null))); },
+  deleteProgram(id: string) { const s = get(); if (s.programs.length <= 1) return; const rest = s.programs.filter((p) => p.id !== id); if (!rest.some((p) => p.main)) rest[0] = { ...rest[0]!, main: true }; set({ programs: rest, activeProgramId: s.activeProgramId === id ? rest[0]!.id : s.activeProgramId, dirty: true, rev: s.rev + 1 }); },
+  setMainProgram(id: string) { set((s) => ({ programs: s.programs.map((p) => ({ ...p, main: p.id === id })), dirty: true, rev: s.rev + 1 })); },
+  setActiveProgram(id: string) { set({ activeProgramId: id }); },
+  setBreakpoints(id: string, bps: string[]) { set((s) => ({ programs: s.programs.map((p) => (p.id === id ? { ...p, breakpoints: bps } : p)), dirty: true })); },
+  setConnections(list: { from: string; to: string }[]) { set((s) => ({ connections: list, dirty: true, rev: s.rev + 1 })); },
+  renameSignal(id: string, name: string) { set((s) => ({ signalNames: { ...s.signalNames, [id]: name }, dirty: true, rev: s.rev + 1 })); },
+  setRuntimeView(p: Partial<Pick<SceneState, 'activeBlocks' | 'diagnostics'>>) { set(p); },
   setCamera(c: Project['camera']) { set({ camera: c }); },
   replaceAll(p: Project) {
     cmds.clear();
-    set({ ...initial(), dark: get().dark, meta: p.meta, objects: Object.fromEntries(p.objects.map((o) => [o.id, o])), order: p.objects.map((o) => o.id), assets: p.assets, deviceDefs: p.deviceDefinitions, points: p.teachingPoints, program: p.program, camera: p.camera, dirty: false });
+    set({ ...initial(), dark: get().dark, meta: p.meta, objects: Object.fromEntries(p.objects.map((o) => [o.id, o])), order: p.objects.map((o) => o.id), assets: p.assets, deviceDefs: p.deviceDefinitions, points: p.teachingPoints, camera: p.camera, programs: p.programs.length ? p.programs : initial().programs, activeProgramId: (p.programs.find((x) => x.main) ?? p.programs[0] ?? initial().programs[0]!).id, connections: p.ioConfig.connections, signalNames: p.ioConfig.signalNames, dirty: false });
   },
   newProject(name = 'Dự án mới') { cmds.clear(); set({ ...initial(), dark: get().dark, meta: emptyProject(newId('proj'), name).meta }); },
 };
@@ -157,9 +172,9 @@ export const actions = {
 export function snapshotProject(): Project {
   const s = get();
   return {
-    schemaVersion: 1, meta: { ...s.meta, updatedAt: new Date().toISOString() },
+    schemaVersion: CURRENT_SCHEMA_VERSION, meta: { ...s.meta, updatedAt: new Date().toISOString() },
     objects: s.order.map((i) => s.objects[i]!).filter(Boolean), assets: s.assets, deviceDefinitions: s.deviceDefs, frames: [],
-    teachingPoints: s.points, camera: s.camera, program: s.program, simulation: { initialJoints: {} },
+    teachingPoints: s.points, camera: s.camera, programs: s.programs, ioConfig: { connections: s.connections, signalNames: s.signalNames }, simulation: { initialJoints: {} },
   };
 }
 export { quat };
