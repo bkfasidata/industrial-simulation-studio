@@ -1,18 +1,22 @@
 # Giới hạn đã biết (không che giấu)
-Cập nhật sau Phase 3. Số đo và bằng chứng: [PHASE_3_FINAL_REPORT.md](PHASE_3_FINAL_REPORT.md).
+Cập nhật sau đợt Beta Hardening. Số đo và bằng chứng: [BETA_HARDENING_REPORT.md](BETA_HARDENING_REPORT.md).
 
 ## Va chạm
 - Không phải hệ thống an toàn được chứng nhận. Kiểm tra rời rạc (mỗi 16 ms; xem trước quỹ đạo 20 ms), vật mỏng có thể lọt.
-- Asset mesh (STEP/STL/GLB) và hình nón không phải vật cản.
-- Kinematic Mode: sản phẩm sinh ra lúc chạy không có collider.
-- Tiếp xúc có sẵn trước khi Run không được đếm vào lần chạy và không kích hoạt Pause/Stop.
-- Ví dụ 8–9 có sẵn tiếp xúc xi lanh ↔ mặt bàn; ví dụ 1–5 chưa tính mặt bích nên để collision Disabled.
-- Scene lớn rất chậm khi bật collision: 300 hộp ≈ 2,8 FPS (O(n²), kể cả cặp tĩnh–tĩnh).
-- Không có UI chỉnh Collision Matrix hay loại collider.
+- Model nhập vào dùng hộp bao hoặc bao lồi: phần rỗng thành đặc. Scale của group cha không áp vào collider.
+- Part mesh của URDF dùng hộp bao, không tự kiểm tra giữa các part; `<collision>` của URDF chưa dùng.
+- Xem trước quỹ đạo chỉ coi gripper là thiết bị gắn trên robot.
+- Hai vật tĩnh chồng nhau chỉ được ghi log. Ví dụ 1–5 chưa tính mặt bích nên để collision Disabled.
+- Không có UI chỉnh Collision Matrix.
 
 ## Động học / robot
-- Giới hạn khớp lấy từ URDF, chưa đối chiếu controller; TCP mặc định là gốc trục J4; mặt bích −85 mm là ước lượng từ mesh; quy ước R, tốc độ/gia tốc chưa xác minh.
+- Giới hạn khớp là giao của URDF và User Guide V1.6, chưa đối chiếu controller; không mô hình ràng buộc kết hợp J2–J3.
+- Gốc toạ độ controller và mặt bích (80 mm dưới J4) lấy từ bản vẽ; quy ước R, TCP controller, tốc độ/gia tốc chưa xác minh.
 - IK chỉ cho MG400. User Frame và bộ chuyển đổi quy ước R chỉ có API, chưa có UI; jog có Base/World/Tool, chưa có User.
+
+## Hiệu năng
+- Khoảng 1.000 object: giao diện khựng từng lúc (kể cả khi tắt collision).
+- Chạy rất nhiều chu kỳ: chậm dần vì sản phẩm tích lại (1.000 chu kỳ ≈ 500 s thực headless).
 
 ## Physics
 - Không mô hình hoá lực kẹp, áp suất hút, biến dạng; vật đang giữ là kinematic; băng tải áp vận tốc trực tiếp.
@@ -28,7 +32,7 @@ Cập nhật sau Phase 3. Số đo và bằng chứng: [PHASE_3_FINAL_REPORT.md]
 
 ## Phân tích
 - Số liệu là thời gian mô phỏng; không có OEE.
-- Dry-run và so sánh kịch bản chạy đồng bộ trên luồng chính; mỗi lần dry-run chỉ đại diện một kịch bản.
+- Mỗi lần dry-run chỉ đại diện một kịch bản.
 
 ## Scene editor / Device Builder
 - Device Builder dạng biểu mẫu/template; chưa chọn bộ phận bằng chuột hay đặt joint bằng gizmo.

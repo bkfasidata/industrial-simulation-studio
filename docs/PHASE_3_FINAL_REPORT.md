@@ -1,5 +1,7 @@
 # Báo cáo cuối Phase 3 — Advanced Industrial Simulation & Engineering Validation
 
+> Cập nhật sau audit: [BETA_HARDENING_REPORT.md](BETA_HARDENING_REPORT.md). Số liệu va chạm, hiệu năng và hệ toạ độ MG400 trong tài liệu này là của thời điểm cuối Phase 3 và đã được thay bằng báo cáo đó.
+
 Ngày: 2026-12-08. Phase 3 do một phiên AI làm phần lớn, phiên tiếp quản kiểm chứng, sửa lỗi, đo hiệu năng và viết tài liệu.
 
 ## 1. Kết luận ngắn

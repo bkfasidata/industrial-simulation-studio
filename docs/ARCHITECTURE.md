@@ -52,3 +52,5 @@ Luồng: `Blockly → compileProgramSet → IR v2 → Interpreter → Workcell.h
 - Kinematic engine luôn là nguồn chuyển động của robot/thiết bị; physics chỉ làm chủ sản phẩm tự do.
 - Dry-run và so sánh kịch bản dựng một `Simulation` riêng từ bản sao dữ liệu dự án.
 - STEP được chuyển thành asset GLB (mm, Z-up) rồi đi theo luồng asset sẵn có.
+- Collision: broad phase riêng (`broadphase.ts`: BVH cho vật tĩnh, sweep cho vật động), narrow phase Rapier.
+- Dry-run / kịch bản chạy trong `workers/scenario.worker.ts`.

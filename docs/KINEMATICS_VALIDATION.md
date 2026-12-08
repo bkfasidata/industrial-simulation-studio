@@ -14,6 +14,19 @@ Cơ cấu hình bình hành (mimic trong URDF): `j2_2=j2, j3_2=-j2, j4_2=j3, j3_
 - **Giá trị tham chiếu từ controller thật** (cặp joint↔pose đo thực) để đối chiếu cuối cùng.
 - Tốc độ/gia tốc mặc định (120°/s, 500 mm/s…) là **giá trị tạm**, chưa hiệu chỉnh.
 
+## Đối chiếu với MG400 User Guide V1.6 (Beta Hardening)
+Phần này **thay thế** các nhận định cũ hơn trong tài liệu về giới hạn khớp, mặt bích và gốc toạ độ.
+| Đại lượng | Giá trị dùng | Nguồn |
+|---|---|---|
+| Giới hạn khớp áp dụng | J1 ±160 · J2 −8…79,6 · J3 0…79,6 · J4 ±179,9 (độ) | giao của URDF và bảng Motion range |
+| Gốc J4 | điểm tính của solver | URDF |
+| Mặt bích | 80 mm dưới gốc J4 | hình 5.1 (357 mm ở home) |
+| Collider đầu cuối | 85 mm dưới gốc J4 | mesh link5 |
+| Gốc toạ độ controller trong hệ mô hình | (−5, 0, 228) mm | hình 5.5 |
+| Ràng buộc kết hợp J2–J3 | không có | hướng dẫn không công bố |
+
+Tất cả **chưa kiểm chứng trên controller**. Dữ liệu đối chiếu phải ở hệ controller (User 0, Tool 0).
+
 ## Phase 3: quy ước khớp Controller ↔ URDF
 Nguồn: `Dobot-Arm/MG400_ROS`, `bringup/include/bringup/convert.h` (MIT), cài đặt ở `adapter.ts`.
 | Khớp ROS | Giá trị theo khớp controller |

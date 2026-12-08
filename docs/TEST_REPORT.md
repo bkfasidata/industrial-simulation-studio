@@ -24,6 +24,9 @@ Light Mode (chỉ bật được, chưa kiểm tra mắt), mất WebGL context (
 # Phase 2 (2026-12-08)
 Unit/integration: **141 test / 10 file đạt**. E2E (Edge): **13 đạt** (A, B, C, D, perf + P1–P8). 100 chu kỳ headless: 705,8 s mô phỏng, 7,06 s/chu kỳ, 4,5 s thực, fingerprint hai lần chạy giống hệt. FPS ≈ 142 (1 robot + 30 hộp). Chi tiết: PHASE_2_FINAL_REPORT.md §7–§8.
 
+# Beta Hardening
+Xem [BETA_HARDENING_REPORT.md](BETA_HARDENING_REPORT.md) §5–§6. CI chạy typecheck, unit, E2E (trên bản build production), 1.000 chu kỳ và kiểm tra site đã deploy.
+
 # Phase 3 (2026-12-08)
 Máy và trình duyệt: PHASE_3_FINAL_REPORT.md §6. E2E chạy headless với `--use-gl=swiftshader` (trừ `perf.spec.ts`).
 
