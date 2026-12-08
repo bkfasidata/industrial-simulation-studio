@@ -6,6 +6,8 @@ export interface WorldObject {
   initial: { pos: Vec3; yaw: number };
   /** Set while held: pose of the object in the holder's frame when grasped. */
   held?: { offset: Vec3; yawOffset: number };
+  /** Full orientation + velocity: only filled in Hybrid Physics Mode (products can tumble). */
+  rot?: [number, number, number, number]; vel?: Vec3; physics?: { massKg?: number; friction?: number; restitution?: number };
 }
 /**
  * Object Interaction Engine — KINEMATIC rules only (no contact, gravity, friction or grip force).
@@ -13,7 +15,8 @@ export interface WorldObject {
  */
 export class ObjectWorld {
   readonly objects = new Map<string, WorldObject>();
-  add(o: Omit<WorldObject, 'owner' | 'initial'>): WorldObject { const w: WorldObject = { ...o, owner: { kind: 'free' }, initial: { pos: [...o.pos], yaw: o.yaw } }; this.objects.set(o.id, w); return w; }
+  onAdd?: (o: WorldObject) => void;
+  add(o: Omit<WorldObject, 'owner' | 'initial'>): WorldObject { const w: WorldObject = { ...o, owner: { kind: 'free' }, initial: { pos: [...o.pos], yaw: o.yaw } }; this.objects.set(o.id, w); this.onAdd?.(w); return w; }
   reset(): void { for (const o of this.objects.values()) { o.pos = [...o.initial.pos]; o.yaw = o.initial.yaw; o.owner = { kind: 'free' }; delete o.held; } }
   /** Nearest graspable, non-held object whose box (grown by `radius`) contains the tip point. */
   findGraspable(tip: Vec3, radius: number): WorldObject | null {

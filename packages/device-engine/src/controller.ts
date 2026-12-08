@@ -55,6 +55,7 @@ export const dataDrivenBehavior: DeviceBehaviorFactory = (def, deviceId, initial
       if (a.target === 'min') to = j.limits!.min; else if (a.target === 'max') to = j.limits!.max;
       else if (typeof a.target === 'number') to = a.target;
       else { const v = p('value'); if (typeof v !== 'number') return fail(h, 'Thiếu tham số value'); to = v; }
+      if (typeof params.to === 'number' && (a.target === 'min' || a.target === 'max')) to = params.to; // adapter override (e.g. gripper stops on the object it is closing on)
       if (a.kind === 'moveJointBy') to = state.joints[j.id]! + to;
       if (j.limits && (to < j.limits.min - 1e-9 || to > j.limits.max + 1e-9)) return fail(h, `Giá trị ${to} ngoài giới hạn [${j.limits.min}, ${j.limits.max}]`);
       const sp = typeof p('speed') === 'number' ? Math.min(p('speed') as number, j.maxSpeed) : j.maxSpeed;

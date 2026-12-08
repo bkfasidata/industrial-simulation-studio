@@ -1,4 +1,7 @@
 import { mat4, quat, type Mat4, type Vec3 } from '@iss/core';
+import { PhysicsWorld, productProps } from './physics';
+import { rapierReady } from './rapier';
+import { ConveyorDevice } from './devices';
 import { MG400_DEFINITION, type DeviceDefinition } from '@iss/device-engine';
 import type { ActionStatus, ProgramHost, Value } from '@iss/program-runtime';
 import type { SceneObjectData, TeachingPoint } from '@iss/project-manager';
@@ -41,6 +44,8 @@ export class Workcell {
   private names = new Map<string, string>();
   /** Device Adapter Registry used by build(); replace to extend without touching this class. */
   adapters: DeviceAdapterRegistry = defaultAdapters;
+  /** 'kinematic' = Phase 2 engine (fast, reproducible). 'physics' = kinematic engine + Rapier (gravity, contact, falling products). Change via Simulation.setMode. */
+  mode: 'kinematic' | 'physics' = 'kinematic'; physics: PhysicsWorld | null = null;
   // ----- collision -----
   collision = new CollisionEngine(); collisionMode: CollisionMode = 'disabled'; collisionEvery = 4;
   private colTick = 0; private activePairs = new Set<string>(); private newHits: CollisionHit[] = []; private staticPoses = new Map<string, Mat4>();
@@ -50,6 +55,7 @@ export class Workcell {
   // ---------- build ----------
   build(input: WorkcellInput): void {
     this.input = input; this.bus = new SignalBus(); this.objects = new ObjectWorld(); this.devices = new Map(); this.acts.clear(); this.mats.clear(); this.names.clear();
+    this.physics?.free(); this.physics = null;
     this.collision = new CollisionEngine(); this.staticPoses = new Map(); this.activePairs.clear(); this.newHits = []; this.colliding = new Set(); this.lastHits = []; this.colTick = 0;
     const byId = new Map(input.objects.map((o) => [o.id, o]));
     for (const o of input.objects) this.names.set(o.id, o.name);
@@ -71,6 +77,7 @@ export class Workcell {
     const firstRobot = [...this.devices.values()].find((d) => d instanceof RobotDevice);
     for (const d of this.devices.values()) if (d instanceof GripperDevice && !d.def.parameters.mountRobot && firstRobot) d.setMount(firstRobot.id);
     this.registerColliders(input);
+    if (this.mode === 'physics') this.buildPhysics(input);
     for (const c of input.connections ?? []) { const r = this.bus.connect(c.from, c.to); if (!r.ok) this.log('warn', `Bỏ qua kết nối ${c.from} → ${c.to}: ${r.error}`); }
     void byId;
   }
@@ -88,6 +95,21 @@ export class Workcell {
       e.add({ id: o.id, owner: o.id, link: 'body', name: o.name, shape, group: o.product ? G.PRODUCT : G.STATIC, mask: o.product ? G.STATIC | G.ROBOT : 0xffff });
       if (!o.product) this.staticPoses.set(o.id, mat4.multiply(this.worldMatrix(o.id), o.primitive.shape === 'cylinder' ? mat4.identity() : mat4.identity()));
     }
+  }
+  private buildPhysics(input: WorkcellInput): void {
+    if (!rapierReady()) throw new Error('Rapier chưa khởi tạo: gọi await initRapier() trước khi dùng Hybrid Physics Mode');
+    const ph = new PhysicsWorld(); this.physics = ph; ph.addFloor(); const poses = this.collisionPoses();
+    for (const c of this.collision.list()) {
+      if (c.group === G.PRODUCT) continue; const pose = poses.get(c.id); if (!pose) continue; const dev = this.devices.get(c.owner);
+      if (!dev || dev instanceof ConveyorDevice) ph.addFixed(c, pose, 0.8); else ph.addKinematic(c, pose, 0.6);
+      if (dev instanceof ConveyorDevice && dev.def.parameters.endStop !== false) { // end stop: a wall at the transport-direction end of the belt
+        const L = Number(dev.def.parameters.length ?? 600), W = Number(dev.def.parameters.width ?? 120), H = Number(dev.def.parameters.height ?? 80); const s = dev.direction >= 0 ? 1 : -1;
+        ph.addFixed({ id: `${dev.id}#stop`, owner: dev.id, link: 'stop', name: 'end stop', shape: { kind: 'box', size: [6, W, 40] }, group: G.STATIC, mask: 0xffff }, mat4.multiply(this.worldMatrix(dev.id), mat4.fromTranslation([s * (L / 2 + 3), 0, H + 20])), 0.3);
+      }
+    }
+    const addProduct = (o: import('./objects').WorldObject) => ph.addProduct(o, productProps(o.physics));
+    for (const o of this.objects.objects.values()) { const so = input.objects.find((x) => x.id === o.id); if (so?.product) o.physics = { massKg: so.product.massKg, friction: so.product.friction, restitution: so.product.restitution }; addProduct(o); }
+    this.objects.onAdd = (o) => { addProduct(o); this.collision.add({ id: o.id, owner: o.id, link: 'body', name: o.name, shape: { kind: 'box', size: o.size }, group: G.PRODUCT, mask: G.STATIC | G.ROBOT }); };
   }
   /** Poses of every collider for the CURRENT state (static + devices + products). */
   collisionPoses(): Map<string, Mat4> {
@@ -122,7 +144,7 @@ export class Workcell {
   constructor(public log: LogFn = () => {}) {
     const w = this;
     this.cx = {
-      get bus() { return w.bus; }, get objects() { return w.objects; },
+      get bus() { return w.bus; }, get objects() { return w.objects; }, get physics() { return w.physics; },
       worldMatrix: (id) => w.worldMatrix(id),
       robot: (id) => { const d = w.devices.get(id); return d instanceof RobotDevice ? d : undefined; },
       signalId: (d, l) => `${d}.${l}`, log: (l, m) => w.log(l, m),
@@ -137,8 +159,8 @@ export class Workcell {
   }
   get robots(): Map<string, RobotDevice> { return new Map([...this.devices].filter((e): e is [string, RobotDevice] => e[1] instanceof RobotDevice)); }
   /** World pose the renderer should apply to this scene object each frame, if the simulation drives it. */
-  driven(id: string): { pos: Vec3; yaw: number } | null {
-    const o = this.objects.objects.get(id); if (o) return { pos: o.pos, yaw: o.yaw };
+  driven(id: string): { pos: Vec3; yaw: number; rot?: [number, number, number, number] } | null {
+    const o = this.objects.objects.get(id); if (o) return { pos: o.pos, yaw: o.yaw, rot: o.rot };
     const d = this.devices.get(id);
     if (d instanceof GripperDevice) { const r = this.cx.robot(String(d.def.parameters.mountRobot ?? '')); if (r) { const w = r.tcpWorld(this.cx); return { pos: w.pos, yaw: w.yaw }; } }
     return null;
@@ -150,6 +172,7 @@ export class Workcell {
     this.bus.step(dt);
     const order = [...this.devices.values()].sort((a, b) => a.phase - b.phase);
     for (const d of order) d.step(dt, this.cx);
+    if (this.physics) { const p = this.collisionPoses(); this.physics.setKinematicPoses(p); this.physics.step(dt); }
     this.bus.propagate(); this.runCollisionCheck();
     if (this.acts.size > 600) for (const [h, a] of this.acts) if (a.act.status !== 'running' && a.act.status !== 'accepted') this.acts.delete(h);
   }

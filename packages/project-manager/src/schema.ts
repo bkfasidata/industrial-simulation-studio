@@ -14,7 +14,7 @@ export const SceneObjectSchema = z.object({
   assetId: z.string().optional(),
   device: z.object({ definitionId: z.string(), jointValues: z.record(z.number()).default({}), robotJoints: z.array(z.number()).optional(), toolOffset: vec3.optional(), params: z.record(z.union([z.number(), z.string(), z.boolean()])).optional() }).optional(),
   /** Product for the Object Interaction Engine (graspable / transportable by conveyors). */
-  product: z.object({ graspable: z.boolean().default(true), size: vec3.optional() }).optional(),
+  product: z.object({ graspable: z.boolean().default(true), size: vec3.optional(), massKg: z.number().positive().optional(), friction: z.number().min(0).optional(), restitution: z.number().min(0).max(1).optional() }).optional(),
   color: z.string().optional(),
 });
 export const AssetRefSchema = z.object({

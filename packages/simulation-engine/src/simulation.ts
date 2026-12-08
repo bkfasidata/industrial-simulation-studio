@@ -21,6 +21,8 @@ export class Simulation {
   load(p: IrProgram): void { this.interp.load(p); }
   /** Back to the initial state of the whole workcell and the program. */
   reset(): void { this.interp.stop(); this.collisionLog = []; this.workcell.reset(); this.interp.setHost(this.workcell.host); this.interp.reset(); this.time = 0; this.clock.accumulator = 0; this.clock.simTime = 0; }
+  /** Switch between Kinematic and Hybrid Physics. Rebuilds the world from the initial state (program must not be running). */
+  setMode(m: 'kinematic' | 'physics'): void { if (['running', 'waiting', 'paused'].includes(this.interp.state)) throw new Error('Dừng chương trình trước khi đổi chế độ mô phỏng'); this.workcell.mode = m; this.workcell.reset(); this.interp.setHost(this.workcell.host); }
   setCollisionMode(m: CollisionMode): void { this.workcell.collisionMode = m; }
   clearCollisionLog(): void { this.collisionLog = []; }
   private handleCollisions(): void {

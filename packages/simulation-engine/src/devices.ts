@@ -3,6 +3,7 @@ import { dataDrivenBehavior, type DeviceBehavior, type DeviceDefinition } from '
 import { MotionController, createMg400Solver, type RobotSolver } from '@iss/motion-engine';
 import type { Value } from '@iss/program-runtime';
 import type { ObjectWorld } from './objects';
+import type { PhysicsWorld } from './physics';
 import { G, mg400ColliderPoses, mg400ColliderSpecs, type Collider } from './collision';
 import type { SignalBus } from './signals';
 
@@ -11,7 +12,7 @@ export interface ActionState { status: ActStatus; error?: string }
 export type StartResult = { ok: true; act: ActionState } | { ok: false; error: string };
 
 export interface SimContext {
-  bus: SignalBus; objects: ObjectWorld;
+  bus: SignalBus; objects: ObjectWorld; /** present only in Hybrid Physics Mode */ physics: PhysicsWorld | null;
   /** world matrix of a scene object (static during simulation) */
   worldMatrix(objectId: string): Mat4;
   robot(objectId: string): RobotDevice | undefined;
@@ -72,7 +73,7 @@ export class JointDevice implements SimDevice {
   /** Primitive-box parts become box colliders (CAD meshes never do by default). Poses follow the joint chain exactly like the renderer. */
   colliders(): Collider[] {
     const group = this.def.type === 'gripper' ? G.TOOL : G.DEVICE;
-    return this.def.parts.filter((p) => p.model.kind === 'primitive').map((p) => ({ id: `${this.id}#${p.id}`, owner: this.id, link: p.id, name: p.name, shape: { kind: 'box' as const, size: (p.model as { size: Vec3 }).size }, group, mask: G.STATIC | G.ROBOT | G.DEVICE | G.TOOL }));
+    return this.def.parts.filter((p) => p.model.kind === 'primitive').map((p) => ({ id: `${this.id}#${p.id}`, owner: this.id, link: p.id, name: p.name, shape: { kind: 'box' as const, size: (p.model as { size: Vec3 }).size }, group, mask: G.STATIC | G.ROBOT | G.DEVICE | G.TOOL | G.PRODUCT }));
   }
   protected rootMatrix(cx: SimContext): Mat4 { return cx.worldMatrix(this.id); }
   colliderPoses(cx: SimContext): Map<string, Mat4> {
@@ -141,9 +142,9 @@ export class GripperDevice extends JointDevice {
     const t = this.tip(cx); if (!t) { cx.log('warn', `${this.name}: chưa gắn vào robot — không thể gắp`); return; }
     if (cx.objects.heldBy(this.id)) return;
     const o = cx.objects.findGraspable(t.tip, P(this.def, 'grabRadius', 15));
-    if (o) { cx.objects.attach(o, this.id, t.tip, t.yaw); cx.log('info', `${this.name}: đã gắp "${o.name}"`); }
+    if (o) { cx.objects.attach(o, this.id, t.tip, t.yaw); cx.physics?.attach(o); cx.log('info', `${this.name}: đã gắp "${o.name}"`); }
   }
-  private release(cx: SimContext): void { const o = cx.objects.heldBy(this.id); if (o) { cx.objects.detach(o); cx.log('info', `${this.name}: đã nhả "${o.name}"`); } }
+  private release(cx: SimContext): void { const o = cx.objects.heldBy(this.id); if (o) { cx.objects.detach(o); cx.physics?.detach(o); cx.log('info', `${this.name}: đã nhả "${o.name}"`); } }
   override start(action: string, args: Record<string, Value>, cx: SimContext): StartResult {
     if (this.vacuum) {
       if (action === 'vacuumOn') { this.tryGrasp(cx); return ok(done()); }
@@ -151,7 +152,13 @@ export class GripperDevice extends JointDevice {
       return fail(`Giác hút không có hành động "${action}"`);
     }
     if (action === 'open') { if (this.b.busy()) this.cancel(); this.pendingGrasp = false; this.release(cx); return this.startJoint('open', {}); }
-    if (action === 'close') { if (this.b.busy()) this.cancel(); this.pendingGrasp = true; return this.startJoint('close', {}); }
+    if (action === 'close') {
+      if (this.b.busy()) this.cancel(); this.pendingGrasp = true;
+      // jaws stop ON the object they close on (not inside it): inner face = object half-width along the jaw axis
+      const t = this.tip(cx); const cand = t ? cx.objects.findGraspable(t.tip, P(this.def, 'grabRadius', 15)) : null; const jl = this.def.joints.find((j) => j.id === 'jawL'); const fl = this.def.parts.find((p) => p.id === 'fingerL');
+      if (cand && t && jl?.limits && fl?.model.kind === 'primitive') { const rel = cand.yaw - t.yaw; const half = (Math.abs(Math.cos(rel)) * cand.size[1] + Math.abs(Math.sin(rel)) * cand.size[0]) / 2; const innerClosed = Math.abs(jl.origin.position[1]) - fl.model.size[1] / 2; const to = Math.min(jl.limits.max, Math.max(jl.limits.min, half - innerClosed)); return this.startJoint('close', { to }); }
+      return this.startJoint('close', {});
+    }
     return super.start(action, args, cx);
   }
   override step(dt: number, cx: SimContext): void {
@@ -203,17 +210,18 @@ export class ConveyorDevice implements SimDevice {
       if (o.owner.kind === 'gripper') continue;
       const p = mat4.transformPoint(inv, o.pos);
       const bottom = p[2] - o.size[2] / 2;
-      const on = Math.abs(p[0]) <= L / 2 + 1e-6 && Math.abs(p[1]) <= W / 2 && Math.abs(bottom - H) <= 2;
+      const on = Math.abs(p[0]) <= L / 2 + 1e-6 && Math.abs(p[1]) <= W / 2 && Math.abs(bottom - H) <= (cx.physics ? 4 : 2);
       if (!on) { if (o.owner.kind === 'conveyor' && o.owner.id === this.id) o.owner = { kind: 'free' }; continue; }
       if (o.owner.kind === 'free') o.owner = { kind: 'conveyor', id: this.id };
       this.carried++;
+      if (cx.physics) { const v = this.running ? this.direction * this.speed : 0; cx.physics.driveOnBelt(o.id, [fx * v, fy * v, 0]); continue; } // physics mode: belt surface velocity, positions come from the physics engine
       if (!this.running || this.speed === 0) continue;
       let dx = this.direction * this.speed * dt;
       if (endStop) { const lim = (L / 2 - o.size[0] / 2) * this.direction; const rem = (lim - p[0]) * this.direction; dx = this.direction * Math.max(0, Math.min(Math.abs(dx), rem)); }
       o.pos = [o.pos[0] + fx * dx, o.pos[1] + fy * dx, o.pos[2]];
     }
   }
-  colliders(): Collider[] { return [{ id: `${this.id}#belt`, owner: this.id, link: 'belt', name: 'Băng tải', shape: { kind: 'box', size: [P(this.def, 'length', 600), P(this.def, 'width', 120), P(this.def, 'height', 80)] }, group: G.DEVICE, mask: G.STATIC | G.ROBOT | G.DEVICE | G.TOOL }]; }
+  colliders(): Collider[] { return [{ id: `${this.id}#belt`, owner: this.id, link: 'belt', name: 'Băng tải', shape: { kind: 'box', size: [P(this.def, 'length', 600), P(this.def, 'width', 120), P(this.def, 'height', 80)] }, group: G.DEVICE, mask: G.STATIC | G.ROBOT | G.DEVICE | G.TOOL | G.PRODUCT }]; }
   colliderPoses(cx: SimContext): Map<string, Mat4> { return new Map([[`${this.id}#belt`, mat4.multiply(cx.worldMatrix(this.id), mat4.fromTranslation([0, 0, P(this.def, 'height', 80) / 2]))]]); }
   cancel(): void { /* instant actions */ }
   isIdle(): boolean { return true; }

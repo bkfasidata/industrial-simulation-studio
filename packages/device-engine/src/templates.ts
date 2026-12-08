@@ -47,10 +47,13 @@ export function createRotaryDefinition(id: string): DeviceDefinition {
 export function createGripperDefinition(id: string, openMm = 30): DeviceDefinition {
   return DeviceDefinitionSchema.parse({
     id, name: 'Tay kẹp đơn giản', type: 'gripper',
-    parts: [{ id: 'body', name: 'Thân', parentId: null, model: box([40, 60, 30]) }, { id: 'fingerL', name: 'Ngón trái', parentId: 'body', model: box([10, 10, 40]) }, { id: 'fingerR', name: 'Ngón phải', parentId: 'body', model: box([10, 10, 40]) }],
+    // origin = TCP (flange face). Body sits ABOVE it; fingers hang below and straddle the product when open (closed gap 20 mm, open gap 20+2*openMm).
+    parts: [{ id: 'body', name: 'Thân', parentId: null, model: box([40, 60, 30]), local: { position: [0, 0, 15], rotation: [0, 0, 0, 1] } },
+      { id: 'fingerL', name: 'Ngón trái', parentId: 'body', model: box([10, 10, 40]), local: { position: [0, 0, -20], rotation: [0, 0, 0, 1] } },
+      { id: 'fingerR', name: 'Ngón phải', parentId: 'body', model: box([10, 10, 40]), local: { position: [0, 0, -20], rotation: [0, 0, 0, 1] } }],
     joints: [
-      { id: 'jawL', name: 'Hàm trái', type: 'prismatic', parentPartId: 'body', childPartId: 'fingerL', axis: [0, 1, 0], limits: { min: 0, max: openMm }, maxSpeed: 60, maxAcceleration: 600 },
-      { id: 'jawR', name: 'Hàm phải', type: 'mimic', parentPartId: 'body', childPartId: 'fingerR', axis: [0, 1, 0], mimic: { jointId: 'jawL', multiplier: -1, offset: 0 } },
+      { id: 'jawL', name: 'Hàm trái', type: 'prismatic', parentPartId: 'body', childPartId: 'fingerL', origin: { position: [0, 15, 0], rotation: [0, 0, 0, 1] }, axis: [0, 1, 0], limits: { min: 0, max: openMm }, maxSpeed: 60, maxAcceleration: 600 },
+      { id: 'jawR', name: 'Hàm phải', type: 'mimic', parentPartId: 'body', childPartId: 'fingerR', origin: { position: [0, -15, 0], rotation: [0, 0, 0, 1] }, axis: [0, 1, 0], mimic: { jointId: 'jawL', multiplier: -1, offset: 0 } },
     ],
     actions: [{ id: 'open', name: 'Open', kind: 'moveJointTo', jointId: 'jawL', target: 'max' }, { id: 'close', name: 'Close', kind: 'moveJointTo', jointId: 'jawL', target: 'min' }],
   });

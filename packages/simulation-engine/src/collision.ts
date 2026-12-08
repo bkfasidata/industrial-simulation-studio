@@ -17,13 +17,14 @@ export interface CollisionHit { a: { id: string; owner: string; link: string; na
 export type CollisionMode = 'disabled' | 'warn' | 'pause' | 'stop';
 
 type RShape = InstanceType<ReturnType<typeof getRapier>['Shape']>;
-interface Built { shape: RShape; local: Mat4; radius: number }
+export interface Built { shape: RShape; local: Mat4; radius: number }
 const rotX90: Mat4 = [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1]; // Z-axis shapes -> Rapier's Y-axis shapes
 const rotY90: Mat4 = [0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1]; // X-axis capsule -> Y axis (rotate about Z: x->y)
 const rotZ90: Mat4 = [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 void rotY90;
 
 /** Build a Rapier shape (+ local correction transform + bounding radius) for a collider spec. */
+export function buildShapes(spec: ColliderShapeSpec): Built[] { return build(spec); }
 function build(spec: ColliderShapeSpec): Built[] {
   const R = getRapier();
   switch (spec.kind) {
