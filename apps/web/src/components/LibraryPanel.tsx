@@ -62,6 +62,7 @@ export function LibraryPanel({ openBuilder }: { openBuilder: () => void }) {
       <div className="sec"><h4>Tài nguyên (asset)</h4>
         <button className="btn w-full mb-1" onClick={() => fileRef.current?.click()}><Upload size={14} />Nhập model (GLB/GLTF/STL/OBJ)</button>
         <input ref={fileRef} data-testid="asset-file" type="file" accept=".glb,.gltf,.stl,.obj" multiple hidden onChange={(e) => e.target.files && void doImport(e.target.files)} />
+        <div className="flex gap-1 mb-1"><button className="btn flex-1" data-testid="open-step" onClick={() => useStore.setState({ dialogReq: 'step' })}>Nhập STEP…</button><button className="btn flex-1" data-testid="open-urdf" onClick={() => useStore.setState({ dialogReq: 'urdf' })}>Nhập URDF…</button></div>
         <div className="lbl mb-1">Hoặc kéo-thả file vào panel này.</div>
         {msg && <div className="text-[11px] mb-1" data-testid="import-msg">{msg}</div>}
         {assets.filter((a) => match(a.name + a.category)).map((a) => (

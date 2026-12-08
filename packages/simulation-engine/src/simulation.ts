@@ -4,6 +4,7 @@ import { Workcell, type LogFn, type WorkcellInput } from './workcell';
 import type { CollisionHit, CollisionMode } from './collision';
 import { analyze, type Metrics, type TraceEvent } from './analytics';
 
+export interface PathSample { t: number; pos: [number, number, number]; joints: number[] }
 export interface CollisionRecord { id: number; time: number; a: { id: string; owner: string; name: string; link: string }; b: { id: string; owner: string; name: string; link: string }; depthMm: number; point: [number, number, number]; motion: string | null; task: string | null; blockId: string | null; mode: CollisionMode; poses?: { robot: string; joints: number[] }[] }
 
 /**
@@ -16,6 +17,9 @@ export class Simulation {
   time = 0; paused = false;
   /** Trace Collector: every runtime/device/IO/production event, stamped with Simulation time relative to program start. */
   trace: TraceEvent[] = []; tracing = true; private runT0 = 0; private edgeCur = 0; private started = false; readonly traceCap = 200_000;
+  /** TCP path recording (world frame) for trajectory display / dry-run preview. */
+  recordPaths = false; recordEvery = 5; pathLog = new Map<string, PathSample[]>(); private pathTick = 0;
+  private samplePaths(): void { if (!this.recordPaths || ++this.pathTick % this.recordEvery) return; for (const [id, r] of this.workcell.robots) { const w = r.tcpWorld(this.workcell.cx); const arr = this.pathLog.get(id) ?? []; if (arr.length > 200_000) arr.shift(); arr.push({ t: this.time, pos: [...w.pos] as [number, number, number], joints: [...r.mc.joints] }); this.pathLog.set(id, arr); } }
   private push(e: TraceEvent): void { if (!this.tracing) return; if (this.trace.length >= this.traceCap) this.trace.shift(); this.trace.push(e); }
   private rel(): number { return this.time - this.runT0; }
   collisionLog: CollisionRecord[] = []; onCollision?: (r: CollisionRecord) => void; private colSeq = 0; private logFn: LogFn;
@@ -37,7 +41,7 @@ export class Simulation {
   build(input: WorkcellInput): void { this.workcell.build(input); this.bindWorkcellEvents(); this.interp.setHost(this.workcell.host); this.time = 0; }
   load(p: IrProgram): void { this.interp.load(p); }
   /** Back to the initial state of the whole workcell and the program. */
-  reset(): void { this.interp.stop(); this.collisionLog = []; this.trace = []; this.started = false; this.workcell.reset(); this.interp.setHost(this.workcell.host); this.interp.reset(); this.time = 0; this.clock.accumulator = 0; this.clock.simTime = 0; }
+  reset(): void { this.interp.stop(); this.collisionLog = []; this.trace = []; this.started = false; this.pathLog.clear(); this.workcell.reset(); this.interp.setHost(this.workcell.host); this.interp.reset(); this.time = 0; this.clock.accumulator = 0; this.clock.simTime = 0; }
   /** Switch between Kinematic and Hybrid Physics. Rebuilds the world from the initial state (program must not be running). */
   setMode(m: 'kinematic' | 'physics'): void { if (['running', 'waiting', 'paused'].includes(this.interp.state)) throw new Error('Dừng chương trình trước khi đổi chế độ mô phỏng'); this.workcell.mode = m; this.workcell.reset(); this.interp.setHost(this.workcell.host); }
   setCollisionMode(m: CollisionMode): void { this.workcell.collisionMode = m; }
@@ -58,7 +62,7 @@ export class Simulation {
   }
   tick(dt: number): void {
     this.workcell.step(dt); this.handleCollisions(); this.workcell.bus.propagate();
-    this.interp.tick(dt); this.workcell.bus.propagate(); this.time += dt; this.traceSignals();
+    this.interp.tick(dt); this.workcell.bus.propagate(); this.time += dt; this.traceSignals(); this.samplePaths();
   }
   /** Render-driven advance (honours speed multiplier and pause). Returns the number of fixed steps executed. */
   advance(realDt: number): number {

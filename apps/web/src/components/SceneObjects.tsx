@@ -5,7 +5,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { Line } from '@react-three/drei';
 import { useStore, actions } from '../state/store';
 import { getAssetTemplate, missing } from '../state/assets';
-import { MG400_DEF_ID, sim } from '../state/sim';
+import { MG400_DEF_ID, sim, useSim } from '../state/sim';
 import { RobotView } from './RobotView';
 import { DeviceView } from './DeviceView';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -40,8 +40,8 @@ function Primitive({ o }: { o: ReturnType<typeof useStore.getState>['objects'][s
   }
 }
 
-function SelectionBox({ target }: { target: Group | null }) {
-  const [h] = useState(() => new Box3Helper(new Box3(), '#4c9aff'));
+function SelectionBox({ target, color = '#4c9aff' }: { target: Group | null; color?: string }) {
+  const [h] = useState(() => new Box3Helper(new Box3(), color)); useEffect(() => { (h.material as unknown as { color: { set(c: string): void } }).color.set(color); }, [h, color]);
   useFrame(() => { if (!target) return; h.box.setFromObject(target); });
   return target ? <primitive object={h} /> : null;
 }
@@ -56,7 +56,7 @@ export function ObjectNode({ id }: { id: string }) {
   const kids = useStore(useShallow((s) => s.order.filter((c) => s.objects[c]?.parentId === id)));
   const selected = useStore((s) => s.selection.includes(id)); const showBBox = useStore((s) => s.showBBox);
   const defs = useStore((s) => s.deviceDefs); const showLabels = useStore((s) => s.showLabels);
-  const [grp, setGrp] = useState<Group | null>(null);
+  const [grp, setGrp] = useState<Group | null>(null); const hot = useSim((s) => s.colliding.includes(id)); const zones = useStore((s) => s.layers.zones);
   useEffect(() => { if (grp) { objRefs.set(id, grp); grp.userData.id = id; } return () => { objRefs.delete(id); }; }, [grp, id]);
   // objects driven by the simulation (products, a gripper mounted on a robot) follow the engine, not the stored transform
   useFrame(() => { if (!grp || !useStore.getState().objects[id]) return; const d = sim.workcell.driven(id); if (d) { grp.position.set(d.pos[0], d.pos[1], d.pos[2]); grp.rotation.set(0, 0, d.yaw); } });
@@ -77,12 +77,12 @@ export function ObjectNode({ id }: { id: string }) {
         {o.kind === 'asset' && o.assetId && <AssetModel assetId={o.assetId} />}
         {o.kind === 'device' && o.device?.definitionId === MG400_DEF_ID && <RobotView id={id} />}
         {o.kind === 'device' && def && <DeviceView id={id} def={def} />}
-        {o.kind === 'device' && def?.type === 'sensor' && <SensorZone id={id} p={{ ...def.parameters, ...(o.device?.params ?? {}) }} />}
+        {zones && o.kind === 'device' && def?.type === 'sensor' && <SensorZone id={id} p={{ ...def.parameters, ...(o.device?.params ?? {}) }} />}
         {o.kind === 'frame' && <axesHelper args={[o.primitive?.size[0] ?? 100]} />}
         {o.kind === 'reference-point' && <mesh><sphereGeometry args={[5, 12, 12]} /><meshBasicMaterial color="#ffb020" /></mesh>}
       </ErrorBoundary>
       {kids.map((k) => <ObjectNode key={k} id={k} />)}
-      {(selected || showBBox) && o.visible && <SelectionBox target={grp} />}
+      {(selected || showBBox || hot) && o.visible && <SelectionBox target={grp} color={hot ? '#ff2020' : '#4c9aff'} />}
     </group>
   );
 }

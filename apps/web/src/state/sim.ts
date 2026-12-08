@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { logger } from '@iss/core';
 import { MG400_DEFINITION } from '@iss/device-engine';
 import { BlockRegistry, type ProgState, type Snapshot, type Value } from '@iss/program-runtime';
-import { RobotDevice, Simulation, MG400_DEF_ID, buildCompileContext, compileProgramSet, type SetDiagnostic, type SimDevice } from '@iss/simulation-engine';
+import { RobotDevice, Simulation, initRapier, rapierReady, classifyPose, sampleWorkspace, clearWorkspaceCache, runScenario, buildReport, type Metrics, type CollisionRecord, type ScenarioResult, type CollisionMode, MG400_DEF_ID, buildCompileContext, compileProgramSet, type SetDiagnostic, type SimDevice } from '@iss/simulation-engine';
 import { MG400_URDF_LIMITS_DEG } from '@iss/kinematics-engine';
 import { useStore, actions } from './store';
 
@@ -13,7 +13,8 @@ export const registry = new BlockRegistry();
 export const useSim = create<{
   tick: number; runtime: ProgState; runtimeError?: string; paused: boolean; speed: number; simTime: number; progTime: number;
   cycleTime: number | null; cycles: number; snapshot: Snapshot | null; registryVersion: number; pausedAt?: string;
-}>(() => ({ tick: 0, runtime: 'idle', paused: false, speed: 1, simTime: 0, progTime: 0, cycleTime: null, cycles: 0, snapshot: null, registryVersion: 0 }));
+  collisions: CollisionRecord[]; colliding: string[]; metrics: Metrics | null; engineReady: boolean; physicsStats: { dynamic: number; sleeping: number; stepMs: number } | null; tickMs: number;
+}>(() => ({ tick: 0, runtime: 'idle', paused: false, speed: 1, simTime: 0, progTime: 0, cycleTime: null, cycles: 0, snapshot: null, registryVersion: 0, collisions: [], colliding: [], metrics: null, engineReady: false, physicsStats: null, tickMs: 0 }));
 
 let loopTimes = new Map<string, number>(); let outerBlock: string | null = null;
 export const sim: Simulation = new Simulation((l, m) => logger.log(l, 'sim', m), {
@@ -50,6 +51,19 @@ export const robots = new DeviceMapView((d): d is RobotDevice => d instanceof Ro
 export const devices = new DeviceMapView((d): d is SimDevice => !(d instanceof RobotDevice));
 export const allDevices = new DeviceMapView((d): d is SimDevice => true);
 
+// ---------- engine boot, modes ----------
+export async function bootEngines(): Promise<void> { await initRapier(); useSim.setState({ engineReady: true }); applyModes(); }
+function applyModes(): void {
+  const st = useStore.getState().settings; sim.workcell.mode = st.simMode === 'physics' && rapierReady() ? 'physics' : 'kinematic';
+  sim.setCollisionMode(rapierReady() ? st.collisionMode : 'disabled');
+}
+export function setSimMode(m: 'kinematic' | 'physics'): string | null {
+  if (m === 'physics' && !rapierReady()) return 'Engine vật lý chưa sẵn sàng';
+  if (['running', 'waiting', 'paused'].includes(sim.interp.state)) return 'Dừng chương trình trước khi đổi chế độ mô phỏng';
+  actions.setSettings({ simMode: m }); syncSimWithScene(true); logger.info('sim', `Chế độ mô phỏng: ${m === 'physics' ? 'Hybrid Physics' : 'Kinematic'}`); return null;
+}
+export function setCollisionMode(m: CollisionMode): void { actions.setSettings({ collisionMode: m }); sim.setCollisionMode(rapierReady() ? m : 'disabled'); if (m === 'disabled') sim.clearCollisionLog(); logger.info('sim', `Collision: ${m}`); }
+
 // ---------- keeping the workcell in sync with the project ----------
 let pristine = true; let pending = false;
 const running = () => ['running', 'waiting', 'paused'].includes(sim.interp.state);
@@ -64,7 +78,7 @@ function inputFromStore(live: boolean) {
 }
 export function syncSimWithScene(force = false): void {
   if (running() && !force) { pending = true; return; }
-  sim.interp.stop(); sim.build(inputFromStore(true)); pristine = true; pending = false;
+  sim.interp.stop(); applyModes(); sim.build(inputFromStore(true)); pristine = true; pending = false;
   registry.syncDevices([MG400_DEFINITION, ...[...sim.workcell.devices.values()].map((d) => d.def)]);
   useSim.setState((s) => ({ registryVersion: s.registryVersion + 1 }));
 }
@@ -144,7 +158,11 @@ export function setBreakpoint(programId: string, blockId: string, on: boolean): 
 
 let lastUi = 0;
 export function frame(realDt: number): void {
-  sim.advance(realDt);
+  const t0 = performance.now(); sim.advance(realDt); const tickMs = performance.now() - t0;
   const now = performance.now();
-  if (now - lastUi > 100) { lastUi = now; useSim.setState((s) => ({ tick: s.tick + 1, simTime: sim.time, progTime: sim.interp.time, cycles: sim.interp.cycles, snapshot: running() || sim.interp.state === 'completed' || sim.interp.state === 'error' ? sim.interp.snapshot() : null })); }
+  if (now - lastUi > 100) { lastUi = now; useSim.setState((s) => ({ tickMs, tick: s.tick + 1, simTime: sim.time, progTime: sim.interp.time, cycles: sim.interp.cycles, snapshot: running() || sim.interp.state === 'completed' || sim.interp.state === 'error' ? sim.interp.snapshot() : null, collisions: sim.collisionLog.slice(-200), colliding: [...sim.workcell.colliding], physicsStats: sim.workcell.physics ? { dynamic: sim.workcell.physics.stats().dynamic, sleeping: sim.workcell.physics.stats().sleeping, stepMs: sim.workcell.physics.lastStepMs } : null, metrics: running() || sim.interp.state === 'completed' ? sim.metrics() : s.metrics })); }
 }
+
+export const currentInput = () => inputFromStore(false);
+export const mainWorkspace = () => { const s = useStore.getState(); return (s.programs.find((p) => p.main) ?? s.programs[0])?.workspace as import('@iss/program-runtime').JWorkspace | undefined; };
+sim.recordPaths = true; // TCP path recording (≈50 Hz) powers the "executed trajectory" layer

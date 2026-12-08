@@ -30,7 +30,9 @@
     "fflate": "^0.8.2",
     "idb-keyval": "^6.2.1",
     "@iss/simulation-engine": "workspace:*",
-    "@blockly/plugin-workspace-search": "^9.0.0"
+    "@blockly/plugin-workspace-search": "^9.0.0",
+    "@iss/cad-import": "workspace:*",
+    "occt-import-js": "^0.0.23"
   },
   "devDependencies": {
     "@types/react": "^18.3.12",

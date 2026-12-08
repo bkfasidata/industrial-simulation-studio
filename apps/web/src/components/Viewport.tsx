@@ -6,6 +6,7 @@ import { logger } from '@iss/core';
 import { useStore, actions } from '../state/store';
 import { frame, startSceneSync, syncSimWithScene } from '../state/sim';
 import { SceneRoot } from './SceneObjects';
+import { AnalysisLayers } from './AnalysisLayers';
 import { objRefs, view } from './viewApi';
 import { useMeasure } from './measure';
 
@@ -68,7 +69,7 @@ export function Viewport() {
         <ambientLight intensity={0.7} /><directionalLight position={[800, -600, 1200]} intensity={1.4} /><directionalLight position={[-800, 600, 400]} intensity={0.5} />
         <Grid rotation={[Math.PI / 2, 0, 0]} args={[10, 10]} cellSize={50} sectionSize={250} cellColor={dark ? '#2b3340' : '#c3cad4'} sectionColor={dark ? '#46546a' : '#8d99ab'} fadeDistance={5000} infiniteGrid />
         <axesHelper args={[200]} />
-        <SceneRoot /><Gizmo /><MeasureOverlay /><SimDriver /><ViewBinder />
+        <SceneRoot /><AnalysisLayers /><Gizmo /><MeasureOverlay /><SimDriver /><ViewBinder />
         <GizmoHelper alignment="bottom-right" margin={[70, 70]}><GizmoViewport axisColors={['#e5484d', '#30a46c', '#3e63dd']} labelColor="white" /></GizmoHelper>
       </Canvas>
       {lost && <div className="absolute inset-0 grid place-items-center bg-black/60 text-white">Mất WebGL context — đang khôi phục…</div>}

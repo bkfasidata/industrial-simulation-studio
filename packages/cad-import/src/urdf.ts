@@ -76,7 +76,7 @@ export function parseUrdf(xml: string, o: { parse?: (xml: string) => Document; i
   // data-driven jog actions (one per driving joint)
   const actions = js.filter((j) => j.type === 'revolute' || j.type === 'prismatic' || j.type === 'continuous').map((j) => ({ id: `jog_${j.id}`, name: `Jog ${j.id}`, kind: 'moveJointTo', jointId: j.id, params: [{ name: 'value', type: 'number', default: 0, unit: j.type === 'prismatic' ? 'mm' : '°' }, { name: 'speed', type: 'number', default: 30 }], group: 'device' }));
   let def: DeviceDefinition | null = null;
-  const raw = { id: o.id ?? `def_urdf_${name.replace(/\W/g, '_')}`, name, type: 'mechanism', parts, joints: js, actions, collision: collisions.map((c) => ({ partId: c.link, shape: c.shape, size: c.size })), behavior: { adapter: 'data-driven', config: { source: 'urdf' } }, fixedDimensions: true };
+  const raw = { id: o.id ?? `def_urdf_${name.replace(/\W/g, '_')}`, name, type: 'mechanism', parts, joints: js, actions, collision: collisions.map((c) => ({ partId: c.link, shape: c.shape, size: c.size, local: c.origin })), behavior: { adapter: 'data-driven', config: { source: 'urdf' } }, fixedDimensions: true };
   if (!issues.some((i) => i.severity === 'error')) { const v = validateDefinition(raw); if (v.ok) def = DeviceDefinitionSchema.parse(v.def); else v.issues.forEach((i) => issues.push({ severity: 'error', message: `${i.path}: ${i.message}` })); }
   return { ok: !!def, name, definition: def, meshes, collisions, issues, capabilities: caps(movable > 0, mimic), stats: { links: links.length, joints: joints.length, movable, mimic } };
 }

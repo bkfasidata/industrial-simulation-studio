@@ -85,6 +85,8 @@ export function StudioPanel() {
   }, [diagnostics, active.id]);
   useEffect(() => { if (runtime === 'error' && useSim.getState().runtimeError) { const e = sim.interp.error; const ws = wsRef.current; const b = e?.blockId ? ws?.getBlockById(e.blockId) : null; if (b) { b.setWarningText('Lỗi thực thi: ' + e!.message); cls(b, 'iss-error', true); ws!.centerOnBlock(b.id); } } }, [runtime]);
 
+  const focusBlock = useStore((s) => s.focusBlock);
+  useEffect(() => { if (focusBlock) { const ws = wsRef.current; const b = ws?.getBlockById(focusBlock); if (ws && b) { ws.centerOnBlock(focusBlock); (b as Blockly.BlockSvg).select(); } useStore.setState({ focusBlock: null }); } }, [focusBlock]);
   const centerOn = (id: string) => { const ws = wsRef.current; const b = ws?.getBlockById(id); if (ws && b) { ws.centerOnBlock(id); (b as Blockly.BlockSvg).select(); } };
   const validate = () => { const r = compileAll(); logger.info('compiler', r.ok ? `Kiểm tra: không có lỗi (${r.diagnostics.length} cảnh báo)` : `Kiểm tra: ${r.diagnostics.filter((d) => d.severity === 'error').length} lỗi`); };
   const exportProgram = () => { const blob = new Blob([JSON.stringify({ format: 'iss-program', version: 1, name: active.name, workspace: active.workspace })], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${active.name}.issprog`; a.click(); };
@@ -103,6 +105,7 @@ export function StudioPanel() {
         <B id="prog-main" t={active.main ? 'Đang là Main' : 'Đặt làm Main'} i={<Star size={12} />} c={active.main ? 'btn-on' : ''} on={() => actions.setMainProgram(active.id)} />
         <B id="prog-del" t="Xóa chương trình" i={<Trash2 size={12} />} d={programs.length <= 1} on={() => { if (confirm(`Xóa "${active.name}"?`)) actions.deleteProgram(active.id); }} />
         <B id="prog-export" t="Xuất chương trình" i={<Download size={12} />} on={exportProgram} />
+        <B id="prog-dobot" t="Xuất mã DOBOT" i={<Download size={12} />} on={() => useStore.setState({ dialogReq: 'dobot' })} />
         <B id="prog-import" t="Nhập chương trình" i={<Upload size={12} />} on={() => fileRef.current?.click()} />
         <input ref={fileRef} type="file" accept=".issprog,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void importProgram(f); e.target.value = ''; }} />
         <span className="w-px h-5 bg-line mx-1" />

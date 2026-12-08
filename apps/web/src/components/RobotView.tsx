@@ -5,7 +5,7 @@ import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import URDFLoader, { type URDFRobot } from 'urdf-loader';
 import { logger } from '@iss/core';
 import { urdfJointValuesRad } from '@iss/kinematics-engine';
-import { robots } from '../state/sim';
+import { robots, useSim } from '../state/sim';
 import { useStore } from '../state/store';
 import { useShallow } from 'zustand/react/shallow';
 
@@ -40,10 +40,11 @@ export function RobotView({ id }: { id: string }) {
     }
   });
   const points = useStore(useShallow((s) => s.points.filter((p) => p.deviceId === id)));
-  const sel = useStore((s) => s.selection.includes(id));
-  useEffect(() => { robot?.traverse((c) => { if ((c as Mesh).isMesh) (c as Mesh).material = sel ? Object.assign(mat.clone(), { color: new Color('#9ec5ff') }) : mat; }); }, [robot, sel]);
+  const sel = useStore((s) => s.selection.includes(id)); const hot = useSim((s) => s.colliding.includes(id)); const own = useMemo(() => mat.clone(), []);
+  useEffect(() => { own.color.set(hot ? '#ff4040' : sel ? '#9ec5ff' : '#c9d1da'); own.emissive.set(hot ? '#550000' : '#000000'); }, [own, hot, sel]);
+  useEffect(() => { robot?.traverse((c) => { if ((c as Mesh).isMesh) (c as Mesh).material = own; }); }, [robot, own]);
   const wire = useStore((s) => s.wireframe);
-  useEffect(() => { mat.wireframe = wire; }, [wire]);
+  useEffect(() => { own.wireframe = wire; }, [wire, own]);
   const tcpMarker = useMemo(() => <axesHelper args={[40]} />, []);
   return (
     <group ref={root}>

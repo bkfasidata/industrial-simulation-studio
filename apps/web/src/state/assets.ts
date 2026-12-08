@@ -53,27 +53,25 @@ export function bboxOf(o: Object3D): { min: [number, number, number]; max: [numb
 }
 
 export type ImportResult = { ok: true; asset: AssetRef } | { ok: false; error: string };
-/** Import a file: validated by actually parsing it, so invalid/unsupported files never enter the project. */
-export async function importAssetFile(file: File, category = 'Tải lên'): Promise<ImportResult> {
-  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
-  const format = FORMATS[ext];
-  if (!format) { const e = `Định dạng ".${ext}" chưa được hỗ trợ (hỗ trợ: GLB, GLTF, STL, OBJ). STEP/IGES cần bộ chuyển đổi — xem MODEL_IMPORT_GUIDE.md`; logger.error('asset', e); return { ok: false, error: e }; }
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const a: AssetRef = { id: newId('asset'), name: file.name.replace(/\.[^.]+$/, ''), format, version: 1, category, sourceUnit: format === 'glb' || format === 'gltf' ? 'm' : 'mm', upAxis: format === 'glb' || format === 'gltf' ? 'Y' : 'Z', sizeBytes: bytes.byteLength, fileName: file.name };
+export interface AssetOverrides { sourceUnit?: AssetRef['sourceUnit']; upAxis?: AssetRef['upAxis']; category?: string; name?: string }
+/** Register raw bytes as an asset: validated by actually parsing, so invalid/unsupported data never enters the project. */
+export async function addAssetFromBytes(bytes: Uint8Array, fileName: string, format: AssetRef['format'], o: AssetOverrides = {}): Promise<ImportResult> {
+  const a: AssetRef = { id: newId('asset'), name: o.name ?? fileName.replace(/.[^.]+$/, ''), format, version: 1, category: o.category ?? 'Tải lên', sourceUnit: o.sourceUnit ?? (format === 'glb' || format === 'gltf' ? 'm' : 'mm'), upAxis: o.upAxis ?? (format === 'glb' || format === 'gltf' ? 'Y' : 'Z'), sizeBytes: bytes.byteLength, fileName };
   try {
-    const root = normalize(await parse(a, bytes), a);
-    let meshes = 0; root.traverse((c) => { if ((c as Mesh).isMesh) meshes++; });
+    const root = normalize(await parse(a, bytes), a); let meshes = 0; root.traverse((c) => { if ((c as Mesh).isMesh) meshes++; });
     if (!meshes) throw new Error('File không chứa mesh nào');
-    a.bbox = bboxOf(root);
-    const size = a.bbox.max.map((v, i) => v - a.bbox!.min[i]!);
+    a.bbox = bboxOf(root); const size = a.bbox.max.map((v, i) => v - a.bbox!.min[i]!);
     if (size.some((v) => !isFinite(v))) throw new Error('Kích thước mô hình không hợp lệ (NaN)');
-    await saveAssetBytes(a.id, bytes);
-    templates.set(a.id, Promise.resolve(root));
-    actions.addAsset(a);
-    logger.info('asset', `Đã nhập "${file.name}" (${format.toUpperCase()}, ${(bytes.byteLength / 1024).toFixed(0)} KB, ${size.map((v) => v.toFixed(1)).join(' × ')} mm)`);
+    await saveAssetBytes(a.id, bytes); templates.set(a.id, Promise.resolve(root)); actions.addAsset(a);
+    logger.info('asset', `Đã nhập "${fileName}" (${format.toUpperCase()}, ${(bytes.byteLength / 1024).toFixed(0)} KB, ${size.map((v) => v.toFixed(1)).join(' × ')} mm)`);
     return { ok: true, asset: a };
   } catch (e) {
-    const msg = `Không thể nhập "${file.name}": ${(e as Error).message}${format === 'gltf' ? ' (glTF có tài nguyên ngoài chưa được hỗ trợ — hãy dùng GLB)' : ''}`;
+    const msg = `Không thể nhập "${fileName}": ${(e as Error).message}${format === 'gltf' ? ' (glTF có tài nguyên ngoài chưa được hỗ trợ — hãy dùng GLB)' : ''}`;
     logger.error('asset', msg); return { ok: false, error: msg };
   }
+}
+export async function importAssetFile(file: File, category = 'Tải lên', o: AssetOverrides = {}): Promise<ImportResult> {
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? ''; const format = FORMATS[ext];
+  if (!format) { const e = `Định dạng ".${ext}" chưa được hỗ trợ trực tiếp (GLB, GLTF, STL, OBJ; STEP qua "Nhập CAD…"; URDF qua "Nhập URDF…")`; logger.error('asset', e); return { ok: false, error: e }; }
+  return addAssetFromBytes(new Uint8Array(await file.arrayBuffer()), file.name, format, { category, ...o });
 }

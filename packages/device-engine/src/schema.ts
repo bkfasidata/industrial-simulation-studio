@@ -63,7 +63,7 @@ export const DeviceDefinitionSchema = z.object({
   /** Behavior adapter id (e.g. 'data-driven', 'mg400'). Resolved via Device Registry. */
   behavior: z.object({ adapter: z.string().default('data-driven'), config: z.record(z.unknown()).default({}) }).default({ adapter: 'data-driven', config: {} }),
   /** Reserved for Phase 2+ collision engine. */
-  collision: z.array(z.object({ partId: z.string(), shape: z.enum(['box', 'cylinder', 'sphere', 'mesh']), size: vec3.optional() })).optional(),
+  collision: z.array(z.object({ partId: z.string(), shape: z.enum(['box', 'cylinder', 'sphere', 'mesh']), size: vec3.optional(), local: transform.optional() })).optional(),
   fixedDimensions: z.boolean().default(false), // if true UI warns before scaling
 });
 export type DeviceDefinition = z.infer<typeof DeviceDefinitionSchema>;

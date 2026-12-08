@@ -77,6 +77,7 @@ export class JointDevice implements SimDevice {
   /** Primitive-box parts become box colliders (CAD meshes never do by default). Poses follow the joint chain exactly like the renderer. */
   colliders(): Collider[] {
     const group = this.def.type === 'gripper' ? G.TOOL : G.DEVICE;
+    if (this.def.collision?.length) return this.def.collision.filter((c) => c.shape !== 'mesh' && c.size).map((c, i) => ({ id: `${this.id}#c${i}`, owner: this.id, link: c.partId, name: `${c.partId} (collision)`, shape: c.shape === 'box' ? { kind: 'box' as const, size: c.size! } : c.shape === 'sphere' ? { kind: 'sphere' as const, r: c.size![0] } : { kind: 'cylinder' as const, r: c.size![0], h: c.size![2] }, group, mask: G.STATIC | G.ROBOT | G.DEVICE | G.TOOL | G.PRODUCT }));
     return this.def.parts.filter((p) => p.model.kind === 'primitive').map((p) => ({ id: `${this.id}#${p.id}`, owner: this.id, link: p.id, name: p.name, shape: { kind: 'box' as const, size: (p.model as { size: Vec3 }).size }, group, mask: G.STATIC | G.ROBOT | G.DEVICE | G.TOOL | G.PRODUCT }));
   }
   protected rootMatrix(cx: SimContext): Mat4 { return cx.worldMatrix(this.id); }
@@ -88,6 +89,7 @@ export class JointDevice implements SimDevice {
       if (j) { const ax = j.axis; const v = vals[j.id] ?? 0; let t: Vec3 = [...j.origin.position]; const q = j.origin.rotation; const t0 = jointType(j.id);
         let jm = mat4.compose(t, q); if (t0 === 'prismatic') { const l = Math.hypot(...ax) || 1; jm = mat4.multiply(jm, mat4.fromTranslation([ax[0] / l * v, ax[1] / l * v, ax[2] / l * v])); } else if (t0 === 'revolute' || t0 === 'continuous') jm = mat4.multiply(jm, mat4.fromQuat(quat.fromAxisAngleRad(ax, (v * Math.PI) / 180))); m = mat4.multiply(parent, jm); }
       out.set(`${this.id}#${p.id}`, mat4.multiply(m, mat4.compose(p.local.position, p.local.rotation)));
+      this.def.collision?.forEach((c, i) => { if (c.partId === p.id && c.shape !== 'mesh' && c.size) out.set(`${this.id}#c${i}`, mat4.multiply(m, c.local ? mat4.compose(c.local.position, c.local.rotation) : mat4.identity())); });
       for (const c of this.def.parts.filter((x) => x.parentId === partId)) walk(c.id, m);
     };
     for (const r of this.def.parts.filter((x) => !x.parentId)) walk(r.id, root);

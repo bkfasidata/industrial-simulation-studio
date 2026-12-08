@@ -16,20 +16,23 @@ export interface SceneState {
   programs: ProgramRecord[]; activeProgramId: string;
   connections: { from: string; to: string }[]; signalNames: Record<string, string>;
   activeBlocks: string[]; diagnostics: SetDiagnostic[];
+  focusBlock: string | null;
+  settings: Project['settings']; layers: { trajectory: boolean; workspace: boolean; colliders: boolean; frames: boolean; zones: boolean };
   camera: Project['camera'];
   tool: Tool; space: 'world' | 'local';
   snapOn: boolean; gridSnap: number; rotSnap: number;
   wireframe: boolean; showBBox: boolean; showLabels: boolean;
   dark: boolean; dirty: boolean; rev: number;
   highlightBlock: string | null;
-  workspace: 'project' | 'design' | 'program' | 'simulate' | 'library' | 'settings';
+  workspace: 'project' | 'design' | 'program' | 'simulate' | 'analyze' | 'library' | 'settings';
+  dialogReq: string | null;
 }
 const initial = (): SceneState => ({
   meta: emptyProject(newId('proj'), 'Dự án mới').meta, objects: {}, order: [], selection: [], assets: [], deviceDefs: [], points: [],
-  programs: [{ id: 'prog_main', name: 'Main', main: true, workspace: undefined, breakpoints: [] }], activeProgramId: 'prog_main', connections: [], signalNames: {}, activeBlocks: [], diagnostics: [],
+  programs: [{ id: 'prog_main', name: 'Main', main: true, workspace: undefined, breakpoints: [] }], activeProgramId: 'prog_main', connections: [], signalNames: {}, activeBlocks: [], diagnostics: [], focusBlock: null, settings: { simMode: 'kinematic', collisionMode: 'disabled', robotLimitProfile: 'urdf-export' }, layers: { trajectory: true, workspace: false, colliders: false, frames: false, zones: true },
   camera: { position: [900, -900, 700], target: [0, 0, 100], orthographic: false },
   tool: 'select', space: 'world', snapOn: false, gridSnap: 10, rotSnap: 15, wireframe: false, showBBox: false, showLabels: false,
-  dark: true, dirty: false, rev: 0, highlightBlock: null, workspace: 'design',
+  dark: true, dirty: false, rev: 0, highlightBlock: null, workspace: 'design', dialogReq: null,
 });
 export const useStore = create<SceneState>(() => initial());
 const set = useStore.setState, get = useStore.getState;
@@ -160,11 +163,13 @@ export const actions = {
   setBreakpoints(id: string, bps: string[]) { set((s) => ({ programs: s.programs.map((p) => (p.id === id ? { ...p, breakpoints: bps } : p)), dirty: true })); },
   setConnections(list: { from: string; to: string }[]) { set((s) => ({ connections: list, dirty: true, rev: s.rev + 1 })); },
   renameSignal(id: string, name: string) { set((s) => ({ signalNames: { ...s.signalNames, [id]: name }, dirty: true, rev: s.rev + 1 })); },
+  setSettings(p: Partial<Project['settings']>) { set((s) => ({ settings: { ...s.settings, ...p }, dirty: true, rev: s.rev + 1 })); },
+  setLayers(p: Partial<SceneState['layers']>) { set((s) => ({ layers: { ...s.layers, ...p } })); },
   setRuntimeView(p: Partial<Pick<SceneState, 'activeBlocks' | 'diagnostics'>>) { set(p); },
   setCamera(c: Project['camera']) { set({ camera: c }); },
   replaceAll(p: Project) {
     cmds.clear();
-    set({ ...initial(), dark: get().dark, meta: p.meta, objects: Object.fromEntries(p.objects.map((o) => [o.id, o])), order: p.objects.map((o) => o.id), assets: p.assets, deviceDefs: p.deviceDefinitions, points: p.teachingPoints, camera: p.camera, programs: p.programs.length ? p.programs : initial().programs, activeProgramId: (p.programs.find((x) => x.main) ?? p.programs[0] ?? initial().programs[0]!).id, connections: p.ioConfig.connections, signalNames: p.ioConfig.signalNames, dirty: false });
+    set({ ...initial(), dark: get().dark, meta: p.meta, objects: Object.fromEntries(p.objects.map((o) => [o.id, o])), order: p.objects.map((o) => o.id), assets: p.assets, deviceDefs: p.deviceDefinitions, points: p.teachingPoints, camera: p.camera, programs: p.programs.length ? p.programs : initial().programs, activeProgramId: (p.programs.find((x) => x.main) ?? p.programs[0] ?? initial().programs[0]!).id, connections: p.ioConfig.connections, signalNames: p.ioConfig.signalNames, settings: p.settings, dirty: false });
   },
   newProject(name = 'Dự án mới') { cmds.clear(); set({ ...initial(), dark: get().dark, meta: emptyProject(newId('proj'), name).meta }); },
 };
@@ -174,7 +179,7 @@ export function snapshotProject(): Project {
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION, meta: { ...s.meta, updatedAt: new Date().toISOString() },
     objects: s.order.map((i) => s.objects[i]!).filter(Boolean), assets: s.assets, deviceDefinitions: s.deviceDefs, frames: [],
-    teachingPoints: s.points, camera: s.camera, programs: s.programs, ioConfig: { connections: s.connections, signalNames: s.signalNames }, simulation: { initialJoints: {} },
+    teachingPoints: s.points, camera: s.camera, programs: s.programs, ioConfig: { connections: s.connections, signalNames: s.signalNames }, settings: s.settings, simulation: { initialJoints: {} },
   };
 }
 export { quat };

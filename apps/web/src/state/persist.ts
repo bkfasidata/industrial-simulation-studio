@@ -57,6 +57,6 @@ export async function openExample(id: string): Promise<boolean> {
   const ex = ALL_EXAMPLES().find((e) => e.id === id); if (!ex) return false;
   const p = emptyProject(newId('proj'), ex.title);
   p.objects = ex.objects; p.deviceDefinitions = ex.deviceDefs; p.teachingPoints = ex.points;
-  p.programs = [{ id: 'prog_main', name: 'Main', main: true, workspace: ex.workspace, breakpoints: [] }]; p.ioConfig = { connections: ex.connections, signalNames: {} };
+  p.programs = [{ id: 'prog_main', name: 'Main', main: true, workspace: ex.workspace, breakpoints: [] }]; p.ioConfig = { connections: ex.connections, signalNames: {} }; if (ex.settings) p.settings = { ...p.settings, simMode: ex.settings.simMode, collisionMode: ex.settings.collisionMode };
   await applyProject(p); logger.info('project', `Đã mở ví dụ "${ex.title}"`); return true;
 }
