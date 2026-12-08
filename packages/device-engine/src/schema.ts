@@ -34,11 +34,15 @@ export const ActionSchema = z.object({
   kind: z.enum(['moveJointTo', 'moveJointBy', 'setSignal', 'adapter']),
   jointId: z.string().optional(),
   target: z.union([z.number(), z.enum(['min', 'max', 'param'])]).optional(),
-  params: z.array(z.object({ name: z.string(), type: z.enum(['number', 'boolean', 'string']), default: z.union([z.number(), z.boolean(), z.string()]).optional(), min: z.number().optional(), max: z.number().optional() })).default([]),
+  params: z.array(z.object({ name: z.string(), label: z.string().optional(), type: z.enum(['number', 'boolean', 'string', 'position']), default: z.union([z.number(), z.boolean(), z.string()]).optional(), min: z.number().optional(), max: z.number().optional(), unit: z.string().optional() })).default([]),
+  /** Dynamic Block Registry metadata (Phase 2). */
+  group: z.enum(['robot', 'motion', 'pneumatic', 'gripper', 'conveyor', 'sensor', 'device']).optional(),
+  async: z.boolean().default(false), // true: block returns immediately (handle tracked), false: waits for completion
+  description: z.string().optional(),
   signal: z.string().optional(), value: z.union([z.number(), z.boolean()]).optional(),
   cancellable: z.boolean().default(true),
 });
-export const SignalSchema = z.object({ id: z.string(), name: z.string(), type: z.enum(['bool', 'number']), default: z.union([z.number(), z.boolean()]).default(false) });
+export const SignalSchema = z.object({ id: z.string(), name: z.string(), type: z.enum(['bool', 'number']), default: z.union([z.number(), z.boolean()]).default(false), kind: z.enum(['level', 'event']).default('level'), programWritable: z.boolean().default(false), min: z.number().optional(), max: z.number().optional() });
 
 export const DeviceDefinitionSchema = z.object({
   schemaVersion: z.literal(1).default(1),
@@ -51,6 +55,8 @@ export const DeviceDefinitionSchema = z.object({
   tcp: z.object({ partId: z.string(), local: transform }).optional(),
   actions: z.array(ActionSchema).default([]),
   parameters: z.record(z.union([z.number(), z.string(), z.boolean()])).default({}),
+  /** Readable device states exposed to blocks (Get Device State / Wait Device State). */
+  states: z.array(z.object({ id: z.string(), name: z.string(), type: z.enum(['number', 'boolean', 'string']) })).default([]),
   inputSignals: z.array(SignalSchema).default([]),
   outputSignals: z.array(SignalSchema).default([]),
   initialState: z.object({ joints: z.record(z.number()).default({}) }).default({ joints: {} }),

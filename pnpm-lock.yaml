@@ -159,6 +159,9 @@ importers:
       '@iss/core':
         specifier: workspace:*
         version: link:../core
+      '@iss/device-engine':
+        specifier: workspace:*
+        version: link:../device-engine
       '@iss/motion-engine':
         specifier: workspace:*
         version: link:../motion-engine
@@ -180,6 +183,27 @@ importers:
       zod:
         specifier: ^3.23.8
         version: 3.25.76
+
+  packages/simulation-engine:
+    dependencies:
+      '@iss/core':
+        specifier: workspace:*
+        version: link:../core
+      '@iss/device-engine':
+        specifier: workspace:*
+        version: link:../device-engine
+      '@iss/kinematics-engine':
+        specifier: workspace:*
+        version: link:../kinematics-engine
+      '@iss/motion-engine':
+        specifier: workspace:*
+        version: link:../motion-engine
+      '@iss/program-runtime':
+        specifier: workspace:*
+        version: link:../program-runtime
+      '@iss/project-manager':
+        specifier: workspace:*
+        version: link:../project-manager
 
 packages:
 

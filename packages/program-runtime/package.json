@@ -11,6 +11,7 @@
   "dependencies": {
     "@iss/core": "workspace:*",
     "zod": "^3.23.8",
-    "@iss/motion-engine": "workspace:*"
+    "@iss/motion-engine": "workspace:*",
+    "@iss/device-engine": "workspace:*"
   }
 }

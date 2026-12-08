@@ -12,7 +12,9 @@ export const SceneObjectSchema = z.object({
   visible: z.boolean().default(true), locked: z.boolean().default(false),
   primitive: z.object({ shape: z.enum(['box', 'cylinder', 'sphere', 'plane', 'cone', 'line']), size: z.array(z.number()) }).optional(),
   assetId: z.string().optional(),
-  device: z.object({ definitionId: z.string(), jointValues: z.record(z.number()).default({}), robotJoints: z.array(z.number()).optional(), toolOffset: vec3.optional() }).optional(),
+  device: z.object({ definitionId: z.string(), jointValues: z.record(z.number()).default({}), robotJoints: z.array(z.number()).optional(), toolOffset: vec3.optional(), params: z.record(z.union([z.number(), z.string(), z.boolean()])).optional() }).optional(),
+  /** Product for the Object Interaction Engine (graspable / transportable by conveyors). */
+  product: z.object({ graspable: z.boolean().default(true), size: vec3.optional() }).optional(),
   color: z.string().optional(),
 });
 export const AssetRefSchema = z.object({
