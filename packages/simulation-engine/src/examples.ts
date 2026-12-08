@@ -203,18 +203,18 @@ function phase3Workcell(prefix: string, cycles: number, title: string, id: strin
   const d = new Dsl(prefix); const R = `${prefix}_robot`, B = `${prefix}_conv`, S = `${prefix}_sensor`, SRC = `${prefix}_src`, G = `${prefix}_grip`, C = `${prefix}_cyl`;
   const conv = createConveyorDefinition({ id: `${prefix}_def_conv`, lengthMm: 300, widthMm: 100, heightMm: 90, speedMmPerS: 100, endStop: true });
   const sen = createSensorDefinition({ id: `${prefix}_def_sen`, zoneMm: [20, 20, 30] }); const src = createProductSourceDefinition({ id: `${prefix}_def_src`, sizeMm: [40, 40, 30] });
-  const grip = createWorkcellGripperDefinition({ id: `${prefix}_def_grip`, mountRobot: R, tipZ: -30, grabRadiusMm: 15 }); const cyl = createCylinderDefinition({ id: `${prefix}_def_cyl`, strokeMm: 60, speedMmPerS: 300 });
+  const grip = createWorkcellGripperDefinition({ id: `${prefix}_def_grip`, mountRobot: R, tipZ: -30, grabRadiusMm: 15, openMm: 14 }); const cyl = createCylinderDefinition({ id: `${prefix}_def_cyl`, strokeMm: 60, speedMmPerS: 300 });
   const pts = [teachJoint(`${prefix}_home`, 'Home', R, [0, 0, 0, 0]), teachCartT(`${prefix}_aup`, 'A_trên', R, [330, -60, 200, 0]), teachCartT(`${prefix}_a`, 'A_gắp', R, [330, -60, 135, 0])];
   const mv = (a: 'moveJ' | 'moveL', p: JBlock) => d.action(K.robot, a, R, { target: p }); const NUM = d.num; const n = () => d.v('n'); const place = (z: number) => d.cart(d.v('bx'), d.v('by'), NUM(z), NUM(0));
   const cycle = d.seq(d.action(K.src, 'spawn', SRC), d.action(K.conv, 'start', B), d.b(ISS.WAIT_SIG, { SIGNAL: `${R}.DI2`, STATE: 'ON' }), d.action(K.conv, 'stop', B),
     mv('moveJ', d.point(`${prefix}_aup`)), mv('moveL', d.point(`${prefix}_a`)), d.action(K.grip, 'close', G), d.delay(100), mv('moveL', d.point(`${prefix}_aup`)),
-    d.set('bx', d.arith('ADD', NUM(240), d.arith('MULTIPLY', d.b('math_modulo', {}, { DIVIDEND: n(), DIVISOR: NUM(4) }), NUM(35)))),
-    d.set('by', d.arith('ADD', NUM(160), d.arith('MULTIPLY', d.b('math_round', { OP: 'ROUNDDOWN' }, { NUM: d.arith('DIVIDE', d.b('math_modulo', {}, { DIVIDEND: n(), DIVISOR: NUM(8) }), NUM(4)) }), NUM(40)))),
+    d.set('bx', d.arith('ADD', NUM(220), d.arith('MULTIPLY', d.b('math_modulo', {}, { DIVIDEND: n(), DIVISOR: NUM(4) }), NUM(45)))),
+    d.set('by', d.arith('ADD', NUM(135), d.arith('MULTIPLY', d.b('math_round', { OP: 'ROUNDDOWN' }, { NUM: d.arith('DIVIDE', d.b('math_modulo', {}, { DIVIDEND: n(), DIVISOR: NUM(12) }), NUM(4)) }), NUM(55)))),
     mv('moveJ', place(200)), mv('moveL', place(155)), d.action(K.grip, 'open', G), d.delay(200), mv('moveL', place(200)), mv('moveJ', d.point(`${prefix}_home`)), d.action(K.cyl, 'extend', C), d.action(K.cyl, 'retract', C), d.b('math_change', { VAR: { id: 'var_n' } }, { DELTA: NUM(1) }));
   const main = d.seq(d.b(ISS.START), d.set('cycles', NUM(cycles)), d.set('n', NUM(0)), d.action(K.robot, 'setSpeed', R, { percent: NUM(100) }), d.action(K.robot, 'setAcceleration', R, { percent: NUM(100) }), d.action(K.grip, 'open', G), mv('moveJ', d.point(`${prefix}_home`)), d.b('controls_repeat_ext', {}, { TIMES: d.v('cycles'), DO: cycle }), d.b(ISS.LOG, { LEVEL: 'info' }, { MSG: d.str('Hoàn tất') }));
   const objects: SceneObjectData[] = [obj(`${prefix}_table`, 'Mặt bàn', { position: [300, 100, -10], primitive: { shape: 'box', size: [1000, 800, 20] }, color: '#667' }), robotObj(R), deviceObj(G, 'Tay kẹp', grip.id, [0, 0, 0], 0, { mountRobot: R }),
-    deviceObj(B, 'Băng tải', conv.id, [330, -100, 0], 90), deviceObj(S, 'Cảm biến', sen.id, [330, -30, 105]), deviceObj(SRC, 'Nguồn sản phẩm', src.id, [330, -230, 105], 90), deviceObj(C, 'Xi lanh', cyl.id, [450, 250, 0]),
-    obj(`${prefix}_tray`, 'Khay chứa', { position: [292, 180, 45], primitive: { shape: 'box', size: [150, 90, 90] }, color: '#8a7a5a' })];
+    deviceObj(B, 'Băng tải', conv.id, [330, -100, 0], 90), deviceObj(S, 'Cảm biến', sen.id, [330, -30, 105]), deviceObj(SRC, 'Nguồn sản phẩm', src.id, [330, -230, 105], 90), deviceObj(C, 'Xi lanh', cyl.id, [450, 250, 20]),
+    obj(`${prefix}_tray`, 'Khay chứa', { position: [287.5, 190, 45], primitive: { shape: 'box', size: [180, 160, 90] }, color: '#8a7a5a' })];
   return { id, title, description, objects, deviceDefs: [conv, sen, src, grip, cyl], points: pts, connections: [{ from: `${S}.detected`, to: `${R}.DI2` }], workspace: d.workspace([main], ['cycles', 'n', 'bx', 'by']), settings, scenarios };
 }
 export const example8 = (cycles = 3): ExampleProject => phase3Workcell('ex8', cycles, '8 — Tương tác vật lý (Hybrid Physics)', 'ex8', 'Băng tải, sản phẩm rơi/nằm trên mặt bàn, tay kẹp gắp, nhả rơi vào khay. Chạy ở chế độ Hybrid Physics; Reset khôi phục toàn bộ.', { simMode: 'physics', collisionMode: 'warn' });

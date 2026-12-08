@@ -6,6 +6,7 @@ export * from './simulation';
 export * from './context';
 export * from './examples';
 export * from './rapier';
+export * from './broadphase';
 export * from './collision';
 export * from './adapters';
 export * from './reachability';

@@ -2,7 +2,7 @@ import { mat4, quat, type Mat4, type Vec3 } from '@iss/core';
 import { dataDrivenBehavior, type DeviceBehavior, type DeviceDefinition } from '@iss/device-engine';
 import { MotionController, createMg400Solver, type RobotSolver } from '@iss/motion-engine';
 import type { Value } from '@iss/program-runtime';
-import type { ObjectWorld } from './objects';
+import type { ObjectWorld, WorldObject } from './objects';
 import type { PhysicsWorld } from './physics';
 import { G, mg400ColliderPoses, mg400ColliderSpecs, type Collider } from './collision';
 import type { SignalBus } from './signals';
@@ -81,8 +81,10 @@ export class JointDevice implements SimDevice {
     return this.def.parts.filter((p) => p.model.kind === 'primitive').map((p) => ({ id: `${this.id}#${p.id}`, owner: this.id, link: p.id, name: p.name, shape: { kind: 'box' as const, size: (p.model as { size: Vec3 }).size }, group, mask: G.STATIC | G.ROBOT | G.DEVICE | G.TOOL | G.PRODUCT }));
   }
   protected rootMatrix(cx: SimContext): Mat4 { return cx.worldMatrix(this.id); }
-  colliderPoses(cx: SimContext): Map<string, Mat4> {
-    const out = new Map<string, Mat4>(); const vals = this.b.resolvedJoints(); const root = this.rootMatrix(cx);
+  colliderPoses(cx: SimContext): Map<string, Mat4> { return this.posesFrom(this.rootMatrix(cx)); }
+  /** Collider poses for an arbitrary root frame (current joint values): a preview can move a mounted tool without moving the robot. */
+  posesFrom(root: Mat4): Map<string, Mat4> {
+    const out = new Map<string, Mat4>(); const vals = this.b.resolvedJoints();
     const jointType = (id: string): string => { const j = this.def.joints.find((x) => x.id === id)!; return j.type === 'mimic' && j.mimic ? jointType(j.mimic.jointId) : j.type; };
     const walk = (partId: string, parent: Mat4) => {
       const p = this.def.parts.find((x) => x.id === partId)!; let m = parent; const j = this.def.joints.find((x) => x.childPartId === partId);
@@ -139,6 +141,12 @@ export class GripperDevice extends JointDevice {
   private get vacuum(): boolean { return this.def.parameters.vacuum === true; }
   private mountId(): string { return String(this.def.parameters.mountRobot ?? ''); }
   setMount(robotObjectId: string): void { this.def.parameters.mountRobot = robotObjectId; }
+  get tipZ(): number { return P(this.def, 'tipZ', -40); }
+  /** The product this gripper holds, or the one it would grasp from where it is now. */
+  graspTarget(cx: SimContext): { object: WorldObject; held: boolean } | null {
+    const held = cx.objects.heldBy(this.id); if (held) return { object: held, held: true };
+    const t = this.tip(cx); const o = t ? cx.objects.findGraspable(t.tip, P(this.def, 'grabRadius', 15)) : null; return o ? { object: o, held: false } : null;
+  }
   /** Tip point & yaw in world, from the mounted robot's TCP. */
   tip(cx: SimContext): { tip: Vec3; yaw: number } | null {
     const r = cx.robot(this.mountId()); if (!r) return null; const w = r.tcpWorld(cx);

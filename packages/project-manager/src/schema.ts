@@ -16,11 +16,15 @@ export const SceneObjectSchema = z.object({
   /** Product for the Object Interaction Engine (graspable / transportable by conveyors). */
   product: z.object({ graspable: z.boolean().default(true), size: vec3.optional(), massKg: z.number().positive().optional(), friction: z.number().min(0).optional(), restitution: z.number().min(0).max(1).optional() }).optional(),
   color: z.string().optional(),
+  /** Collision shape of an obstacle. Default: bounding box. */
+  collider: z.object({ type: z.enum(['box', 'hull', 'none']) }).optional(),
 });
 export const AssetRefSchema = z.object({
   id: z.string(), name: z.string(), format: z.enum(['glb', 'gltf', 'stl', 'obj', 'urdf']), version: z.number().int().default(1),
   category: z.string().default('uncategorized'), sourceUnit: z.enum(['mm', 'cm', 'm', 'in']).default('mm'), upAxis: z.enum(['Y', 'Z']).default('Z'),
   sizeBytes: z.number(), bbox: z.object({ min: vec3, max: vec3 }).optional(), fileName: z.string(),
+  /** Convex hull vertices (flat xyz, mm, Z-up, same frame as bbox) for the 'hull' collider type. */
+  hull: z.array(z.number()).optional(),
 });
 export const TeachingPointSchema = z.object({
   id: z.string(), name: z.string(), deviceId: z.string(),

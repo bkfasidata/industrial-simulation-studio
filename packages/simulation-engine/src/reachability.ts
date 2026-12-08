@@ -1,6 +1,6 @@
 import { mat4, type Mat4 } from '@iss/core';
 import { inverseKinematics, MG400_URDF_LIMITS_DEG, type CartesianPose, type IkSolution, type JointLimits4, type Joints4, type ToolOffset } from '@iss/kinematics-engine';
-import type { CollisionEngine } from './collision';
+import type { Collider, CollisionEngine } from './collision';
 import { mg400ColliderPoses } from './collision';
 
 /**
@@ -11,7 +11,7 @@ import { mg400ColliderPoses } from './collision';
  *  collision  — as above and the robot links do not collide with the environment at that pose (pose check only, not the path)
  */
 export type ReachStatus = 'ok' | 'near-limit' | 'near-singular' | 'limit-violation' | 'unreachable' | 'collision' | 'check';
-export interface ReachOptions { tool?: ToolOffset; limits?: JointLimits4; orientations?: number[]; nearLimitDeg?: number; collision?: { engine: CollisionEngine; robotId: string; base: Mat4; env: Map<string, Mat4> } }
+export interface ReachOptions { tool?: ToolOffset; limits?: JointLimits4; orientations?: number[]; nearLimitDeg?: number; collision?: { engine: CollisionEngine; robotId: string; base: Mat4; env: Map<string, Mat4>; /** with a mounted tool / carried object: see Workcell.reachCollision */ posesAt?: (joints: number[]) => Map<string, Mat4>; moving?: (c: Collider) => boolean } }
 export interface ReachResult { status: ReachStatus; kinematic: boolean; withinLimits: boolean; joints?: Joints4; minLimitMarginDeg?: number; nearSingular?: boolean; perOrientation?: { r: number; status: ReachStatus }[]; collidesWith?: string[] }
 
 const margin = (j: Joints4, lim: JointLimits4): number => Math.min(...(['j1', 'j2', 'j3', 'j4'] as const).map((k) => Math.min(j[k] - lim[k].min, lim[k].max - j[k])));
@@ -22,8 +22,11 @@ function one(p: CartesianPose, o: ReachOptions): ReachResult {
   const mg = margin(best.joints, limits); let status: ReachStatus = 'ok'; if (best.nearSingularity) status = 'near-singular'; else if (mg < (o.nearLimitDeg ?? 3)) status = 'near-limit';
   const res: ReachResult = { status, kinematic: true, withinLimits: true, joints: best.joints, minLimitMarginDeg: mg, nearSingular: best.nearSingularity };
   if (o.collision) {
-    const { engine, robotId, base, env } = o.collision; const poses = new Map(env); mg400ColliderPoses(robotId, best.joints, base).forEach((v, k) => poses.set(k, v));
-    const h = engine.check(poses, { only: (c) => c.owner === robotId }); if (h.length) { res.status = 'collision'; res.collidesWith = [...new Set(h.map((x) => (x.a.owner === robotId ? x.b.owner : x.a.owner)))]; }
+    const { engine, robotId, base, env } = o.collision; const j = best.joints; let poses = o.collision.posesAt?.([j.j1, j.j2, j.j3, j.j4]);
+    if (!poses) { poses = new Map(env); for (const [k, v] of mg400ColliderPoses(robotId, j, base)) poses.set(k, v); }
+    const moving = o.collision.moving ?? ((c: Collider) => c.owner === robotId);
+    const h = engine.check(poses, { only: moving }).filter((x) => !x.fixed);
+    if (h.length) { const owners = new Set(engine.list().filter(moving).map((c) => c.owner)); res.status = 'collision'; res.collidesWith = [...new Set(h.map((x) => (owners.has(x.a.owner) ? x.b.owner : x.a.owner)))]; }
   }
   return res;
 }

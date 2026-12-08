@@ -1,6 +1,7 @@
 import { mat4, type Mat4, type Vec3 } from '@iss/core';
 import { linkPoints, type Joints4 } from '@iss/kinematics-engine';
 import { getRapier } from './rapier';
+import { StaticTree, overlaps, transformAabb, unionAabb, type Aabb } from './broadphase';
 
 /** Collision groups (bit flags). SENSOR never collides. */
 export const G = { STATIC: 1, ROBOT: 2, DEVICE: 4, PRODUCT: 8, TOOL: 16, SENSOR: 32 } as const;
@@ -12,8 +13,16 @@ export type ColliderShapeSpec =
   | { kind: 'hull'; points: number[] }              // flat xyz
   | { kind: 'mesh'; vertices: number[]; indices: number[] }
   | { kind: 'compound'; parts: { shape: ColliderShapeSpec; local: Mat4 }[] };
-export interface Collider { id: string; owner: string; link: string; name: string; shape: ColliderShapeSpec; group: number; mask: number }
-export interface CollisionHit { a: { id: string; owner: string; link: string; name: string }; b: { id: string; owner: string; link: string; name: string }; depthMm: number; point: Vec3 }
+export interface Collider {
+  id: string; owner: string; link: string; name: string; shape: ColliderShapeSpec; group: number; mask: number;
+  /** Never moves while this engine exists: indexed once, and static–static pairs are evaluated once. */
+  static?: boolean;
+  /** Owner this collider is rigidly attached to right now (grasped / being grasped): that contact is legitimate. */
+  attachedTo?: string;
+  /** A product currently carried by a gripper (only then are product–product contacts collisions). */
+  held?: boolean;
+}
+export interface CollisionHit { a: { id: string; owner: string; link: string; name: string }; b: { id: string; owner: string; link: string; name: string }; depthMm: number; point: Vec3; /** both colliders are fixed scenery: reported, but no program can cause or avoid it */ fixed?: boolean }
 export type CollisionMode = 'disabled' | 'warn' | 'pause' | 'stop';
 
 type RShape = InstanceType<ReturnType<typeof getRapier>['Shape']>;
@@ -40,51 +49,93 @@ function build(spec: ColliderShapeSpec): Built[] {
 const asRot = (m: Mat4) => { const q = mat4.toQuat(m); return { x: q[0], y: q[1], z: q[2], w: q[3] }; };
 const asVec = (m: Mat4) => ({ x: m[12]!, y: m[13]!, z: m[14]! });
 
+/** Local-frame bounding box of a collider shape. */
+export function shapeAabb(spec: ColliderShapeSpec): Aabb {
+  switch (spec.kind) {
+    case 'box': return { c: [0, 0, 0], h: [spec.size[0] / 2, spec.size[1] / 2, spec.size[2] / 2] };
+    case 'sphere': return { c: [0, 0, 0], h: [spec.r, spec.r, spec.r] };
+    case 'capsule': return { c: [0, 0, 0], h: [spec.length / 2 + spec.r, spec.r, spec.r] };
+    case 'cylinder': return { c: [0, 0, 0], h: [spec.r, spec.r, spec.h / 2] };
+    case 'hull': case 'mesh': { const p = spec.kind === 'hull' ? spec.points : spec.vertices; return unionAabb(Array.from({ length: p.length / 3 }, (_, i) => ({ c: [p[3 * i]!, p[3 * i + 1]!, p[3 * i + 2]!] as Vec3, h: [0, 0, 0] as Vec3 }))); }
+    case 'compound': return unionAabb(spec.parts.map((x) => transformAabb(shapeAabb(x.shape), x.local)));
+  }
+}
+
+type Entry = Collider & { seq: number; built?: Built[]; local?: Aabb };
+interface Posed { c: Entry; pose: Mat4; box: Aabb }
+interface Found { a: number; b: number; hit: CollisionHit }
 /**
  * Collision Engine: visual meshes are NEVER used implicitly — only the explicit simple colliders registered here.
- * Narrow phase = Rapier shape-vs-shape queries; a cheap bounding-sphere test runs first.
+ * Broad phase = a tree over static colliders + sort-and-sweep over moving ones; narrow phase = Rapier shape-vs-shape queries.
  * Limits: DISCRETE sampling (no continuous collision detection): thin obstacles can be missed between samples.
  * This is a simulation aid, NOT a certified safety system.
  */
 export class CollisionEngine {
-  private colliders = new Map<string, Collider & { built?: Built[] }>();
+  private colliders = new Map<string, Entry>();
   private allowed = new Set<string>(); private allowedOwners = new Set<string>();
+  private seq = 0; private version = 0;
+  private fixed: { version: number; poses: Mat4[]; ids: string[]; tree: StaticTree<Posed>; hits: Found[] } | null = null;
   touchToleranceMm = 0.5;
-  add(c: Collider): void { this.colliders.set(c.id, { ...c }); }
-  remove(id: string): void { this.colliders.delete(id); }
+  add(c: Collider): void { this.colliders.set(c.id, { ...c, seq: this.seq++ }); this.version++; }
+  remove(id: string): void { if (this.colliders.delete(id)) this.version++; }
   has(id: string): boolean { return this.colliders.has(id); }
+  get size(): number { return this.colliders.size; }
   list(): Collider[] { return [...this.colliders.values()]; }
+  /** Change the run-time relationship of a MOVING collider (grasp / release). */
+  setState(id: string, s: { mask?: number; attachedTo?: string; held?: boolean }): void { const c = this.colliders.get(id); if (c) Object.assign(c, s); }
   private key(a: string, b: string) { return a < b ? `${a}|${b}` : `${b}|${a}`; }
   /** Collision Matrix: this pair of colliders may touch (mechanical joint, resting contact, held product…). */
-  allowPair(a: string, b: string): void { this.allowed.add(this.key(a, b)); }
-  /** Whole owners may touch each other (e.g. a gripper and the robot flange carrying it). */
-  allowOwners(a: string, b: string): void { this.allowedOwners.add(this.key(a, b)); }
-  isAllowed(a: Collider, b: Collider): boolean { return this.allowed.has(this.key(a.id, b.id)) || (a.owner !== b.owner && this.allowedOwners.has(this.key(a.owner, b.owner))); }
-  clear(): void { this.colliders.clear(); this.allowed.clear(); this.allowedOwners.clear(); }
+  allowPair(a: string, b: string): void { this.allowed.add(this.key(a, b)); this.version++; }
+  /** Whole owners may touch each other. */
+  allowOwners(a: string, b: string): void { this.allowedOwners.add(this.key(a, b)); this.version++; }
+  isAllowed(a: Collider, b: Collider): boolean { return a.attachedTo === b.owner || b.attachedTo === a.owner || this.allowed.has(this.key(a.id, b.id)) || (a.owner !== b.owner && this.allowedOwners.has(this.key(a.owner, b.owner))); }
+  clear(): void { this.colliders.clear(); this.allowed.clear(); this.allowedOwners.clear(); this.version++; this.fixed = null; }
 
-  private built(c: Collider & { built?: Built[] }): Built[] { return (c.built ??= build(c.shape)); }
+  private built(c: Entry): Built[] { return (c.built ??= build(c.shape)); }
+  private posed(c: Entry, pose: Mat4): Posed { return { c, pose, box: transformAabb((c.local ??= shapeAabb(c.shape)), pose) }; }
+
+  /** Filter, matrix and narrow phase for one candidate pair; `a` is the one registered first. */
+  private test(x: Posed, y: Posed, margin: number): Found | null {
+    const [p, q] = x.c.seq < y.c.seq ? [x, y] : [y, x]; const a = p.c, b = q.c;
+    if (a.owner === b.owner && a.link === b.link) return null;
+    if (!((a.group & b.mask) && (b.group & a.mask))) return null; // collision filter
+    if (a.group === G.PRODUCT && b.group === G.PRODUCT && !a.held && !b.held) return null; // resting / stacked products
+    if (this.isAllowed(a, b)) return null; // collision matrix
+    let best: { depth: number; point: Vec3 } | null = null;
+    for (const s of this.built(a)) for (const t of this.built(b)) {
+      const ws = mat4.multiply(p.pose, s.local), wt = mat4.multiply(q.pose, t.local);
+      const ct = s.shape.contactShape(asVec(ws), asRot(ws), t.shape, asVec(wt), asRot(wt), margin);
+      if (!ct) continue; const depth = -ct.distance;
+      if (depth > this.touchToleranceMm && (!best || depth > best.depth)) best = { depth, point: [(ct.point1.x + ct.point2.x) / 2, (ct.point1.y + ct.point2.y) / 2, (ct.point1.z + ct.point2.z) / 2] };
+    }
+    return best && { a: a.seq, b: b.seq, hit: { a: { id: a.id, owner: a.owner, link: a.link, name: a.name }, b: { id: b.id, owner: b.owner, link: b.link, name: b.name }, depthMm: best.depth, point: best.point } };
+  }
+
+  /** (Re)build the static index only when the registry or a static pose changed. */
+  private staticIndex(statics: Entry[], poses: Map<string, Mat4>) {
+    const f = this.fixed;
+    if (f && f.version === this.version && f.ids.length === statics.length && statics.every((c, i) => f.ids[i] === c.id && f.poses[i] === poses.get(c.id))) return f;
+    const posed = statics.map((c) => this.posed(c, poses.get(c.id)!));
+    const tree = new StaticTree(posed.map((p) => ({ box: p.box, value: p }))); const hits: Found[] = [];
+    for (const p of posed) tree.query(p.box, 0, (q) => { if (q.c.seq <= p.c.seq) return; const h = this.test(p, q, 0); if (h) { h.hit.fixed = true; hits.push(h); } });
+    return (this.fixed = { version: this.version, poses: statics.map((c) => poses.get(c.id)!), ids: statics.map((c) => c.id), tree, hits });
+  }
+
   /** Check every colliding-eligible pair for the given world poses. Missing poses are skipped. */
   check(poses: Map<string, Mat4>, opts: { only?: (c: Collider) => boolean; marginMm?: number } = {}): CollisionHit[] {
-    const hits: CollisionHit[] = []; const list = [...this.colliders.values()].filter((c) => poses.has(c.id));
-    for (let i = 0; i < list.length; i++) for (let k = i + 1; k < list.length; k++) {
-      const a = list[i]!, b = list[k]!;
-      if (a.owner === b.owner && a.link === b.link) continue;
-      if (!((a.group & b.mask) && (b.group & a.mask))) continue; // collision filter
-      if (this.isAllowed(a, b)) continue;                        // collision matrix
-      if (opts.only && !opts.only(a) && !opts.only(b)) continue;
-      const ba = this.built(a), bb = this.built(b); const pa = poses.get(a.id)!, pb = poses.get(b.id)!;
-      const ra = Math.max(...ba.map((x) => x.radius)), rb = Math.max(...bb.map((x) => x.radius));
-      if (Math.hypot(pa[12]! - pb[12]!, pa[13]! - pb[13]!, pa[14]! - pb[14]!) > ra + rb + 2 * (opts.marginMm ?? 0) + 5) continue; // bounding spheres (centre approximated by pose origin + radius slack)
-      let best: { depth: number; point: Vec3 } | null = null;
-      for (const x of ba) for (const y of bb) {
-        const wx = mat4.multiply(pa, x.local), wy = mat4.multiply(pb, y.local);
-        const ct = x.shape.contactShape(asVec(wx), asRot(wx), y.shape, asVec(wy), asRot(wy), opts.marginMm ?? 0);
-        if (!ct) continue; const depth = -ct.distance;
-        if (depth > this.touchToleranceMm && (!best || depth > best.depth)) best = { depth, point: [(ct.point1.x + ct.point2.x) / 2, (ct.point1.y + ct.point2.y) / 2, (ct.point1.z + ct.point2.z) / 2] };
-      }
-      if (best) hits.push({ a: { id: a.id, owner: a.owner, link: a.link, name: a.name }, b: { id: b.id, owner: b.owner, link: b.link, name: b.name }, depthMm: best.depth, point: best.point });
+    const margin = opts.marginMm ?? 0; const only = opts.only;
+    const statics: Entry[] = []; const moving: Posed[] = [];
+    for (const c of this.colliders.values()) { const pose = poses.get(c.id); if (!pose) continue; if (c.static) statics.push(c); else moving.push(this.posed(c, pose)); }
+    const index = this.staticIndex(statics, poses); const found: Found[] = [];
+    const consider = (x: Posed, y: Posed) => { if (only && !only(x.c) && !only(y.c)) return; const h = this.test(x, y, margin); if (h) found.push(h); };
+    for (const m of moving) index.tree.query(m.box, margin, (s) => consider(m, s));
+    moving.sort((x, y) => x.box.c[0] - x.box.h[0] - (y.box.c[0] - y.box.h[0]));
+    for (let i = 0; i < moving.length; i++) {
+      const x = moving[i]!; const end = x.box.c[0] + x.box.h[0] + margin;
+      for (let k = i + 1; k < moving.length; k++) { const y = moving[k]!; if (y.box.c[0] - y.box.h[0] > end) break; if (overlaps(x.box, y.box, margin)) consider(x, y); }
     }
-    return hits;
+    for (const h of index.hits) if (!only || only(this.colliders.get(h.hit.a.id)!) || only(this.colliders.get(h.hit.b.id)!)) found.push(h);
+    return found.sort((x, y) => x.a - y.a || x.b - y.b).map((x) => x.hit);
   }
   /** Minimum distance between two colliders (mm); negative = penetration. Searches up to `rangeMm`. */
   distance(poses: Map<string, Mat4>, idA: string, idB: string, rangeMm = 500): number | null {

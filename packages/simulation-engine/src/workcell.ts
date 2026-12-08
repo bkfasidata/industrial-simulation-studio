@@ -4,9 +4,9 @@ import { rapierReady } from './rapier';
 import { ConveyorDevice } from './devices';
 import { MG400_DEFINITION, type DeviceDefinition } from '@iss/device-engine';
 import type { ActionStatus, ProgramHost, Value } from '@iss/program-runtime';
-import type { SceneObjectData, TeachingPoint } from '@iss/project-manager';
-import { GripperDevice, RobotDevice, type ActionState, type SimContext, type SimDevice } from './devices';
-import { CollisionEngine, G, allowMg400Adjacency, type CollisionHit, type CollisionMode } from './collision';
+import type { AssetRef, SceneObjectData, TeachingPoint } from '@iss/project-manager';
+import { GripperDevice, JointDevice, RobotDevice, type ActionState, type SimContext, type SimDevice } from './devices';
+import { CollisionEngine, G, allowMg400Adjacency, type Collider, type ColliderShapeSpec, type CollisionHit, type CollisionMode } from './collision';
 import { defaultAdapters, type DeviceAdapterRegistry } from './adapters';
 import { recordMotion, type MotionCmd, type MotionRecording } from '@iss/motion-engine';
 import { mg400ColliderPoses } from './collision';
@@ -14,9 +14,15 @@ import { ObjectWorld } from './objects';
 import { SignalBus } from './signals';
 
 export const MG400_DEF_ID = 'builtin:mg400';
+/** A resting product touches the belt / device it sits on; a carried one must not. */
+const FREE_PRODUCT = G.STATIC | G.ROBOT | G.TOOL | G.PRODUCT;
+const HELD_PRODUCT = FREE_PRODUCT | G.DEVICE;
+const productCollider = (id: string, name: string, size: Vec3): Collider => ({ id, owner: id, link: 'body', name, shape: { kind: 'box', size: [...size] as Vec3 }, group: G.PRODUCT, mask: FREE_PRODUCT });
 export interface WorkcellInput {
   objects: SceneObjectData[]; deviceDefs: DeviceDefinition[]; points: TeachingPoint[];
   connections?: { from: string; to: string }[]; signalNames?: Record<string, string>;
+  /** Imported models: their bounding box / hull are the colliders of the objects that show them. */
+  assets?: AssetRef[];
 }
 export interface ActionInfo { handle: string; device: string; task: string; act: ActionState; action: string }
 export type LogFn = (level: 'info' | 'warn' | 'error', msg: string) => void;
@@ -49,6 +55,8 @@ export class Workcell {
   // ----- collision -----
   collision = new CollisionEngine(); collisionMode: CollisionMode = 'disabled'; collisionEvery = 4;
   private colTick = 0; private activePairs = new Set<string>(); private newHits: CollisionHit[] = []; private staticPoses = new Map<string, Mat4>();
+  /** Mesh-model device parts: their box is centred away from the part origin. */
+  private partOffsets = new Map<string, Mat4>();
   onEvent?: (type: 'product-generated' | 'product-picked' | 'product-placed', data: { object: string; device: string }) => void;
   scales = { robotSpeed: 1, conveyorSpeed: 1 };
   /** Owners currently in collision (renderer paints them red). */
@@ -58,7 +66,7 @@ export class Workcell {
   build(input: WorkcellInput): void {
     this.input = input; this.bus = new SignalBus(); this.objects = new ObjectWorld(); this.devices = new Map(); this.acts.clear(); this.mats.clear(); this.names.clear();
     this.physics?.free(); this.physics = null;
-    this.collision = new CollisionEngine(); this.staticPoses = new Map(); this.activePairs.clear(); this.newHits = []; this.colliding = new Set(); this.lastHits = []; this.colTick = 0;
+    this.collision = new CollisionEngine(); this.staticPoses = new Map(); this.activePairs.clear(); this.newHits = []; this.colliding = new Set(); this.lastHits = []; this.colTick = 0; this.partOffsets = new Map();
     const byId = new Map(input.objects.map((o) => [o.id, o]));
     for (const o of input.objects) this.names.set(o.id, o.name);
     const defOf = (id: string): DeviceDefinition | undefined => (id === MG400_DEF_ID ? MG400_DEFINITION : input.deviceDefs.find((d) => d.id === id));
@@ -80,6 +88,8 @@ export class Workcell {
     for (const d of this.devices.values()) if (d instanceof GripperDevice && !d.def.parameters.mountRobot && firstRobot) d.setMount(firstRobot.id);
     this.registerColliders(input);
     if (this.mode === 'physics') this.buildPhysics(input);
+    // products created at run time (ProductSource) are registered in BOTH modes; Reset rebuilds the engine and so releases them
+    this.objects.onAdd = (o) => { this.physics?.addProduct(o, productProps(o.physics)); this.collision.add(productCollider(o.id, o.name, o.size)); };
     for (const c of input.connections ?? []) { const r = this.bus.connect(c.from, c.to); if (!r.ok) this.log('warn', `Bỏ qua kết nối ${c.from} → ${c.to}: ${r.error}`); }
     void byId;
   }
@@ -87,16 +97,58 @@ export class Workcell {
 
   // ---------- collision ----------
   private registerColliders(input: WorkcellInput): void {
-    const e = this.collision;
-    for (const d of this.devices.values()) { d.colliders?.().forEach((c) => e.add(c)); if (d instanceof RobotDevice) allowMg400Adjacency(e, d.id); }
-    for (const g of this.devices.values()) if (g instanceof GripperDevice) for (const r of this.robots.keys()) e.allowOwners(g.id, r); // the gripper is bolted to the flange
-    for (const o of input.objects) {
-      if (o.kind === 'device' || !o.primitive) continue; const s = o.scale; const z = o.primitive.size;
-      const shape = o.product ? { kind: 'box' as const, size: [...(this.objects.objects.get(o.id)?.size ?? [50, 50, 50])] as Vec3 } : o.primitive.shape === 'box' ? { kind: 'box' as const, size: [(z[0] ?? 100) * s[0], (z[1] ?? 100) * s[1], (z[2] ?? 100) * s[2]] as Vec3 } : o.primitive.shape === 'sphere' ? { kind: 'sphere' as const, r: (z[0] ?? 50) * s[0] } : o.primitive.shape === 'cylinder' ? { kind: 'cylinder' as const, r: (z[0] ?? 50) * s[0], h: (z[1] ?? 100) * s[2] } : null;
-      if (!shape) continue;
-      e.add({ id: o.id, owner: o.id, link: 'body', name: o.name, shape, group: o.product ? G.PRODUCT : G.STATIC, mask: o.product ? G.STATIC | G.ROBOT : 0xffff });
-      if (!o.product) this.staticPoses.set(o.id, mat4.multiply(this.worldMatrix(o.id), o.primitive.shape === 'cylinder' ? mat4.identity() : mat4.identity()));
+    const e = this.collision; const assets = new Map((input.assets ?? []).map((a) => [a.id, a]));
+    for (const d of this.devices.values()) { d.colliders?.().forEach((c) => e.add(c)); if (d instanceof RobotDevice) allowMg400Adjacency(e, d.id); if (d instanceof JointDevice) this.registerMeshParts(d, assets); }
+    // a mounted gripper is bolted to ITS robot's flange: only those pairs may touch
+    for (const g of this.devices.values()) {
+      if (!(g instanceof GripperDevice)) continue; const mount = String(g.def.parameters.mountRobot ?? '');
+      if (!(this.devices.get(mount) instanceof RobotDevice)) continue;
+      for (const c of e.list()) if (c.owner === g.id) for (const link of ['flange', 'wrist']) e.allowPair(c.id, `${mount}#${link}`);
     }
+    for (const o of input.objects) {
+      if (o.kind === 'device') continue;
+      if (o.product && o.primitive) { e.add(productCollider(o.id, o.name, this.objects.objects.get(o.id)?.size ?? [50, 50, 50])); continue; }
+      if (o.collider?.type === 'none') continue;
+      const made = o.primitive && o.kind !== 'frame' ? this.primitiveShape(o) : o.kind === 'asset' && o.assetId ? this.assetShape(o, assets.get(o.assetId)) : null;
+      if (!made) continue;
+      e.add({ id: o.id, owner: o.id, link: 'body', name: o.name, shape: made.shape, group: G.STATIC, mask: 0xffff, static: true });
+      this.staticPoses.set(o.id, made.offset ? mat4.multiply(this.worldMatrix(o.id), mat4.fromTranslation(made.offset)) : this.worldMatrix(o.id));
+    }
+  }
+  private primitiveShape(o: SceneObjectData): { shape: ColliderShapeSpec; offset?: Vec3 } | null {
+    const s = o.scale; const z = o.primitive!.size;
+    switch (o.primitive!.shape) {
+      case 'box': return { shape: { kind: 'box', size: [(z[0] ?? 100) * s[0], (z[1] ?? 100) * s[1], (z[2] ?? 100) * s[2]] } };
+      case 'sphere': return { shape: { kind: 'sphere', r: (z[0] ?? 50) * s[0] } };
+      case 'cylinder': return { shape: { kind: 'cylinder', r: (z[0] ?? 50) * s[0], h: (z[1] ?? 100) * s[2] } };
+      case 'cone': {
+        const r = z[0] ?? 50, h = z[1] ?? 100;
+        const ring = Array.from({ length: 16 }, (_, i) => [r * s[0] * Math.cos((i * Math.PI) / 8), r * s[1] * Math.sin((i * Math.PI) / 8), (-h / 2) * s[2]]).flat();
+        return { shape: { kind: 'hull', points: [...ring, 0, 0, (h / 2) * s[2]] } };
+      }
+      default: return null; // planes and lines are drawings, not solids
+    }
+  }
+  /** Imported model: convex hull when asked for and available, otherwise its bounding box. */
+  private assetShape(o: SceneObjectData, a: AssetRef | undefined): { shape: ColliderShapeSpec; offset?: Vec3 } | null {
+    if (!a?.bbox) { this.log('warn', `"${o.name}": không có kích thước mô hình — KHÔNG tham gia kiểm tra va chạm`); return null; }
+    const s = o.scale; const size = a.bbox.max.map((v, i) => Math.abs((v - a.bbox!.min[i]!) * s[i]!)) as Vec3;
+    if (o.collider?.type === 'hull') {
+      if (a.hull && a.hull.length >= 12 && size.every((v) => v > 0.5)) return { shape: { kind: 'hull', points: a.hull.map((v, i) => v * s[i % 3]!) } };
+      this.log('warn', `"${o.name}": chưa có dữ liệu bao lồi (hoặc mô hình phẳng) — dùng hộp bao`);
+    }
+    return { shape: { kind: 'box', size }, offset: a.bbox.max.map((v, i) => ((v + a.bbox!.min[i]!) / 2) * s[i]!) as Vec3 };
+  }
+  /** Device parts drawn with an imported mesh (e.g. URDF) get the mesh bounding box. Boxes are coarse, so the device is not checked against itself through them. */
+  private registerMeshParts(d: JointDevice, assets: Map<string, AssetRef>): void {
+    if (d.def.collision?.length) return;
+    const group = d.def.type === 'gripper' ? G.TOOL : G.DEVICE; const added: string[] = [];
+    for (const p of d.def.parts) {
+      if (p.model.kind !== 'asset') continue; const b = assets.get(p.model.assetId)?.bbox; if (!b) continue; const id = `${d.id}#${p.id}`;
+      this.collision.add({ id, owner: d.id, link: p.id, name: p.name, shape: { kind: 'box', size: b.max.map((v, i) => v - b.min[i]!) as Vec3 }, group, mask: G.STATIC | G.ROBOT | G.DEVICE | G.TOOL | G.PRODUCT });
+      this.partOffsets.set(id, mat4.fromTranslation(b.max.map((v, i) => (v + b.min[i]!) / 2) as Vec3)); added.push(id);
+    }
+    for (const id of added) for (const c of this.collision.list()) if (c.owner === d.id && c.id !== id) this.collision.allowPair(id, c.id);
   }
   private buildPhysics(input: WorkcellInput): void {
     if (!rapierReady()) throw new Error('Rapier chưa khởi tạo: gọi await initRapier() trước khi dùng Hybrid Physics Mode');
@@ -111,33 +163,67 @@ export class Workcell {
     }
     const addProduct = (o: import('./objects').WorldObject) => ph.addProduct(o, productProps(o.physics));
     for (const o of this.objects.objects.values()) { const so = input.objects.find((x) => x.id === o.id); if (so?.product) o.physics = { massKg: so.product.massKg, friction: so.product.friction, restitution: so.product.restitution }; addProduct(o); }
-    this.objects.onAdd = (o) => { addProduct(o); this.collision.add({ id: o.id, owner: o.id, link: 'body', name: o.name, shape: { kind: 'box', size: o.size }, group: G.PRODUCT, mask: G.STATIC | G.ROBOT }); };
   }
   /** Poses of every collider for the CURRENT state (static + devices + products). */
   collisionPoses(): Map<string, Mat4> {
     const m = new Map(this.staticPoses);
-    for (const d of this.devices.values()) d.colliderPoses?.(this.cx).forEach((v, k) => m.set(k, v));
-    for (const o of this.objects.objects.values()) if (this.collision.has(o.id)) m.set(o.id, mat4.compose(o.pos, quat.fromAxisAngleRad([0, 0, 1], o.yaw)));
+    for (const d of this.devices.values()) d.colliderPoses?.(this.cx).forEach((v, k) => m.set(k, this.offset(k, v)));
+    for (const o of this.objects.objects.values()) if (this.collision.has(o.id)) m.set(o.id, mat4.compose(o.pos, o.rot ?? quat.fromAxisAngleRad([0, 0, 1], o.yaw)));
     return m;
   }
-  private runCollisionCheck(): void {
-    if (this.collisionMode === 'disabled') { if (this.colliding.size) { this.colliding = new Set(); this.lastHits = []; this.activePairs.clear(); } return; }
-    if (++this.colTick % this.collisionEvery !== 0) return;
+  private offset(id: string, pose: Mat4): Mat4 { const o = this.partOffsets.get(id); return o ? mat4.multiply(pose, o) : pose; }
+  /** Mirror grasp state into the collision engine: a gripper may touch the product it holds or is about to grasp, nothing else. */
+  private syncAttachments(): void {
+    const target = new Map<string, { gripper: string; held: boolean }>();
+    for (const g of this.devices.values()) if (g instanceof GripperDevice) { const t = g.graspTarget(this.cx); if (t) target.set(t.object.id, { gripper: g.id, held: t.held }); }
+    for (const o of this.objects.objects.values()) { const t = target.get(o.id); this.collision.setState(o.id, { attachedTo: t?.gripper, held: t?.held ?? false, mask: t?.held ? HELD_PRODUCT : FREE_PRODUCT }); }
+  }
+  private evaluateCollisions(): void {
+    this.syncAttachments();
     const hits = this.collision.check(this.collisionPoses()); const now = new Set<string>(); this.colliding = new Set();
     for (const h of hits) { const k = h.a.id < h.b.id ? `${h.a.id}|${h.b.id}` : `${h.b.id}|${h.a.id}`; now.add(k); this.colliding.add(h.a.owner); this.colliding.add(h.b.owner); if (!this.activePairs.has(k)) this.newHits.push(h); }
     this.activePairs = now; this.lastHits = hits;
   }
+  private runCollisionCheck(): void {
+    if (this.collisionMode === 'disabled') { if (this.colliding.size) { this.colliding = new Set(); this.lastHits = []; this.activePairs.clear(); } return; }
+    if (++this.colTick % this.collisionEvery !== 0) return;
+    this.evaluateCollisions();
+  }
+  /** Report every contact that exists right now, including ones already seen (used when a run starts). */
+  checkNow(): void { if (this.collisionMode === 'disabled') return; this.activePairs.clear(); this.newHits = []; this.colTick = 0; this.evaluateCollisions(); }
   takeNewCollisions(): CollisionHit[] { const h = this.newHits; this.newHits = []; return h; }
   /** Which task/action is currently driving this robot (for collision → block mapping). */
   activeMotion(robotId: string): { task: string; action: string; handle: string } | null { for (const a of this.acts.values()) if (a.device === robotId && a.act.status === 'running') return { task: a.task, action: a.action, handle: a.handle }; return null; }
+  /**
+   * Everything that moves with a robot, for what-if poses: its links, the grippers mounted on it and whatever they carry.
+   * Other robots and devices stay where they are now.
+   */
+  reachCollision(robotId: string): { engine: CollisionEngine; robotId: string; base: Mat4; env: Map<string, Mat4>; moving: (c: Collider) => boolean; posesAt: (joints: number[]) => Map<string, Mat4> } {
+    this.syncAttachments();
+    const r = this.cx.robot(robotId)!; const base = this.worldMatrix(robotId); const env = this.collisionPoses();
+    const grippers = [...this.devices.values()].filter((d): d is GripperDevice => d instanceof GripperDevice && String(d.def.parameters.mountRobot ?? '') === robotId);
+    const carried = grippers.flatMap((g) => { const o = this.objects.heldBy(g.id); return o?.held ? [{ g, o, held: o.held }] : []; });
+    const owners = new Set([robotId, ...grippers.map((g) => g.id), ...carried.map((c) => c.o.id)]);
+    const posesAt = (joints: number[]) => {
+      const poses = new Map(env); mg400ColliderPoses(robotId, { j1: joints[0]!, j2: joints[1]!, j3: joints[2]!, j4: joints[3]! }, base).forEach((v, k) => poses.set(k, v));
+      const p = r.solver.fk(joints); const tcp = mat4.transformPoint(base, [p[0]!, p[1]!, p[2]!]); const yaw = Math.atan2(base[1]!, base[0]!) + (p[3]! * Math.PI) / 180;
+      for (const g of grippers) g.posesFrom(mat4.compose(tcp, quat.fromAxisAngleRad([0, 0, 1], yaw))).forEach((v, k) => poses.set(k, this.offset(k, v)));
+      for (const { g, o, held } of carried) {
+        const c = Math.cos(yaw), s = Math.sin(yaw), h = held.offset;
+        poses.set(o.id, mat4.compose([tcp[0] + h[0] * c - h[1] * s, tcp[1] + h[0] * s + h[1] * c, tcp[2] + g.tipZ + h[2]], quat.fromAxisAngleRad([0, 0, 1], yaw + held.yawOffset)));
+      }
+      return poses;
+    };
+    return { engine: this.collision, robotId, base, env, moving: (c) => owners.has(c.owner), posesAt };
+  }
   /**
    * Pre-execution check of ONE motion: records the real MotionController trajectory and tests every sample against the current environment.
    * Discrete sampling (≈ every 20 ms of motion): a thin obstacle crossed between two samples can be missed.
    */
   previewMotion(robotId: string, cmd: MotionCmd): { recording: MotionRecording; hits: { sampleIndex: number; t: number; hits: CollisionHit[] }[]; firstHitTime: number | null } | null {
     const r = this.cx.robot(robotId); if (!r) return null; const rec = recordMotion(r.solver, r.mc.joints, cmd, { dt: 0.004, every: 5 });
-    const env = this.collisionPoses(); const out: { sampleIndex: number; t: number; hits: CollisionHit[] }[] = []; const M = this.worldMatrix(robotId);
-    rec.samples.forEach((s, i) => { const poses = new Map(env); mg400ColliderPoses(robotId, { j1: s.joints[0]!, j2: s.joints[1]!, j3: s.joints[2]!, j4: s.joints[3]! }, M).forEach((v, k) => poses.set(k, v)); const h = this.collision.check(poses, { only: (c) => c.owner === robotId }); if (h.length) out.push({ sampleIndex: i, t: s.t, hits: h }); });
+    const what = this.reachCollision(robotId); const out: { sampleIndex: number; t: number; hits: CollisionHit[] }[] = [];
+    rec.samples.forEach((s, i) => { const h = this.collision.check(what.posesAt(s.joints), { only: what.moving }).filter((x) => !x.fixed); if (h.length) out.push({ sampleIndex: i, t: s.t, hits: h }); });
     return { recording: rec, hits: out, firstHitTime: out[0]?.t ?? null };
   }
 
