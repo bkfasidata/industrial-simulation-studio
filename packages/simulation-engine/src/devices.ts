@@ -18,6 +18,10 @@ export interface SimContext {
   robot(objectId: string): RobotDevice | undefined;
   signalId(deviceId: string, local: string): string;
   log(level: 'info' | 'warn' | 'error', msg: string): void;
+  /** Production events for the trace collector. */
+  emit(type: 'product-generated' | 'product-picked' | 'product-placed', data: { object: string; device: string }): void;
+  /** Scenario knobs (analysis only): multiply robot speed % / conveyor speed. */
+  scales: { robotSpeed: number; conveyorSpeed: number };
 }
 export interface SimDevice {
   readonly id: string; readonly name: string; readonly def: DeviceDefinition;
@@ -142,9 +146,9 @@ export class GripperDevice extends JointDevice {
     const t = this.tip(cx); if (!t) { cx.log('warn', `${this.name}: chưa gắn vào robot — không thể gắp`); return; }
     if (cx.objects.heldBy(this.id)) return;
     const o = cx.objects.findGraspable(t.tip, P(this.def, 'grabRadius', 15));
-    if (o) { cx.objects.attach(o, this.id, t.tip, t.yaw); cx.physics?.attach(o); cx.log('info', `${this.name}: đã gắp "${o.name}"`); }
+    if (o) { cx.objects.attach(o, this.id, t.tip, t.yaw); cx.physics?.attach(o); cx.emit('product-picked', { object: o.id, device: this.id }); cx.log('info', `${this.name}: đã gắp "${o.name}"`); }
   }
-  private release(cx: SimContext): void { const o = cx.objects.heldBy(this.id); if (o) { cx.objects.detach(o); cx.physics?.detach(o); cx.log('info', `${this.name}: đã nhả "${o.name}"`); } }
+  private release(cx: SimContext): void { const o = cx.objects.heldBy(this.id); if (o) { cx.objects.detach(o); cx.physics?.detach(o); cx.emit('product-placed', { object: o.id, device: this.id }); cx.log('info', `${this.name}: đã nhả "${o.name}"`); } }
   override start(action: string, args: Record<string, Value>, cx: SimContext): StartResult {
     if (this.vacuum) {
       if (action === 'vacuumOn') { this.tryGrasp(cx); return ok(done()); }
@@ -214,9 +218,9 @@ export class ConveyorDevice implements SimDevice {
       if (!on) { if (o.owner.kind === 'conveyor' && o.owner.id === this.id) o.owner = { kind: 'free' }; continue; }
       if (o.owner.kind === 'free') o.owner = { kind: 'conveyor', id: this.id };
       this.carried++;
-      if (cx.physics) { const v = this.running ? this.direction * this.speed : 0; cx.physics.driveOnBelt(o.id, [fx * v, fy * v, 0]); continue; } // physics mode: belt surface velocity, positions come from the physics engine
+      if (cx.physics) { const v = this.running ? this.direction * this.speed * cx.scales.conveyorSpeed : 0; cx.physics.driveOnBelt(o.id, [fx * v, fy * v, 0]); continue; } // physics mode: belt surface velocity, positions come from the physics engine
       if (!this.running || this.speed === 0) continue;
-      let dx = this.direction * this.speed * dt;
+      let dx = this.direction * this.speed * cx.scales.conveyorSpeed * dt;
       if (endStop) { const lim = (L / 2 - o.size[0] / 2) * this.direction; const rem = (lim - p[0]) * this.direction; dx = this.direction * Math.max(0, Math.min(Math.abs(dx), rem)); }
       o.pos = [o.pos[0] + fx * dx, o.pos[1] + fy * dx, o.pos[2]];
     }
@@ -258,7 +262,7 @@ export class RobotDevice implements SimDevice {
   constructor(readonly id: string, readonly name: string, readonly def: DeviceDefinition, initial: number[] = [0, 0, 0, 0], tool?: Vec3) {
     this.initial = [...initial]; if (tool) this.tool = [...tool]; this.initialTool = [...this.tool]; this.solver = this.makeSolver(); this.mc = new MotionController(this.solver, initial);
   }
-  private initialTool: Vec3 = [0, 0, 0];
+  private initialTool: Vec3 = [0, 0, 0]; scaleSpeed = 1;
   private makeSolver(): RobotSolver { return createMg400Solver({ x: this.tool[0], y: this.tool[1], z: this.tool[2] }); }
   resolvedJoints() { return {}; }
   tcpWorld(cx: SimContext): { pos: Vec3; yaw: number } {
@@ -266,7 +270,7 @@ export class RobotDevice implements SimDevice {
     return { pos: mat4.transformPoint(M, [p[0]!, p[1]!, p[2]!]), yaw: Math.atan2(M[1]!, M[0]!) + (p[3]! * Math.PI) / 180 };
   }
   private enqueue(type: 'MOVE_J' | 'MOVE_L', target: number[]): StartResult {
-    const cmd = { id: `rm_${this.id}_${++this.seq}`, type, target, speedPercent: this.speed, accPercent: this.acc } as const;
+    const cmd = { id: `rm_${this.id}_${++this.seq}`, type, target, speedPercent: Math.min(100, Math.max(1, this.speed * this.scaleSpeed)), accPercent: this.acc } as const;
     const err = this.mc.validatePath(cmd); if (err) return fail(err);
     this.mc.enqueue(cmd); const act: ActionState = { status: 'running' }; this.acts.push({ id: cmd.id, act }); return ok(act);
   }
@@ -334,7 +338,7 @@ export class SourceDevice implements SimDevice {
     const size: Vec3 = [P(this.def, 'sizeX', 40), P(this.def, 'sizeY', 40), P(this.def, 'sizeZ', 30)];
     const M = cx.worldMatrix(this.id), pos = mat4.transformPoint(M, [0, 0, 0]);
     for (const o of cx.objects.objects.values()) if (Math.abs(o.pos[0] - pos[0]) < (o.size[0] + size[0]) / 2 && Math.abs(o.pos[1] - pos[1]) < (o.size[1] + size[1]) / 2 && Math.abs(o.pos[2] - pos[2]) < (o.size[2] + size[2]) / 2) return fail('Vị trí sinh sản phẩm đang bị chiếm');
-    this.spawned++; cx.objects.add({ id: `${this.id}#p${this.spawned}`, name: `Sản phẩm ${this.spawned}`, pos, yaw: Math.atan2(M[1]!, M[0]!), size, graspable: true });
+    this.spawned++; cx.emit('product-generated', { object: `${this.id}#p${this.spawned}`, device: this.id }); cx.objects.add({ id: `${this.id}#p${this.spawned}`, name: `Sản phẩm ${this.spawned}`, pos, yaw: Math.atan2(M[1]!, M[0]!), size, graspable: true });
     return ok(done());
   }
   step(): void { /* passive */ }

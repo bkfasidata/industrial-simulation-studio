@@ -46,6 +46,10 @@ export interface Callbacks {
   onPause?(reason: 'user' | 'breakpoint' | 'step', blockId?: string, task?: string): void;
   /** A loop body is about to run (first entry or next iteration). depth = number of enclosing loops (0 = outermost). Used for cycle-time measurement. */
   onIteration?(blockId: string, depth: number, time: number): void;
+  /** A task started/stopped waiting. `device` is set when the wait is on a device action; `kind` classifies it for analysis. */
+  onWait?(e: { task: string; started: boolean; kind: 'time' | 'cond' | 'action' | 'device' | 'tasks' | 'conflict'; text: string; blockId?: string; device?: string; time: number }): void;
+  onLoopEnd?(blockId: string, depth: number, time: number): void;
+  onTask?(e: { task: string; event: 'start' | 'end' | 'error' | 'stopped'; time: number }): void;
 }
 export interface Snapshot {
   state: ProgState; time: number; error?: RuntimeErrorInfo;
@@ -160,7 +164,7 @@ export class Interpreter {
   }
   private spawn(name: string, kind: Task['kind'], body: Stmt[], parent?: string): Task {
     const t: Task = { name, kind, status: 'running', stack: [{ instrs: body, pc: 0, kind: 'block' }], wait: null, current: null, starve: 0, handles: new Set(), parent, skipBreakOnce: null, missed: 0 };
-    this.tasks.set(name, t); return t;
+    this.tasks.set(name, t); this.cb.onTask?.({ task: name, event: 'start', time: this.time }); return t;
   }
   private pollEvents(): void {
     const p = this.program!; const r = this.host.signals.edges(this.edgeCursor); this.edgeCursor = r.cursor;
@@ -194,7 +198,7 @@ export class Interpreter {
         return;
       }
       const f = t.stack[t.stack.length - 1];
-      if (!f) { t.status = 'done'; this.emitBlocks(); return; }
+      if (!f) { t.status = 'done'; this.cb.onTask?.({ task: t.name, event: 'end', time: this.time }); this.emitBlocks(); return; }
       if (f.pc >= f.instrs.length) { this.frameEnd(t, f); if (this.isEnded()) return; continue; }
       const ins = f.instrs[f.pc]!;
       if (this.shouldBreak(t, ins)) return;
@@ -253,9 +257,11 @@ export class Interpreter {
         return false;
       }
     }
-    t.wait = null; t.status = 'running'; return true;
+    this.endWait(t); t.wait = null; t.status = 'running'; return true;
   }
-  private setWait(t: Task, w: Wait): void { t.wait = w; t.status = 'waiting'; t.starve = 0; }
+  private waitDevice(w: Wait): string | undefined { if (w.kind === 'action') return this.actionByHandle.get(w.handle)?.device; if (w.kind === 'device') return w.device; return undefined; }
+  private setWait(t: Task, w: Wait): void { t.wait = w; t.status = 'waiting'; t.starve = 0; this.cb.onWait?.({ task: t.name, started: true, kind: w.kind, text: w.text, blockId: t.current?.blockId, device: this.waitDevice(w), time: this.time }); }
+  private endWait(t: Task): void { const w = t.wait; if (w) this.cb.onWait?.({ task: t.name, started: false, kind: w.kind, text: w.text, blockId: t.current?.blockId, device: this.waitDevice(w), time: this.time }); }
 
   // ---------- execution ----------
   private exec(t: Task, i: Stmt): void {
@@ -283,7 +289,7 @@ export class Interpreter {
         if (l.length && i.body.length) { this.setVar(t, i.name, l[0]!); t.stack.push({ instrs: i.body, pc: 0, kind: 'loop', loop: { type: 'foreach', ins: i, list: l, idx: 0 }, callBlock: i.blockId }); this.iter(t, i.blockId); }
         return;
       }
-      case 'BREAK': for (;;) { const f = t.stack.pop(); if (!f || f.kind === 'proc') throw new RuntimeError('Break nằm ngoài vòng lặp', i.blockId); if (f.kind === 'loop') return; }
+      case 'BREAK': for (;;) { const f = t.stack.pop(); if (!f || f.kind === 'proc') throw new RuntimeError('Break nằm ngoài vòng lặp', i.blockId); if (f.kind === 'loop') { this.cb.onLoopEnd?.(f.callBlock!, t.stack.filter((x) => x.kind === 'loop').length, this.time); return; } }
       case 'CONTINUE': for (;;) {
         const f = t.stack[t.stack.length - 1]; if (!f || f.kind === 'proc') throw new RuntimeError('Continue nằm ngoài vòng lặp', i.blockId);
         if (f.kind === 'loop') { f.pc = f.instrs.length; return; } t.stack.pop();
@@ -386,7 +392,7 @@ export class Interpreter {
       else if (L.type === 'repeat') again = --L.remaining > 0;
       else if (L.type === 'for') { const cur = this.lookup(t, L.ins.name); const nx = (typeof cur === 'number' ? cur : 0) + L.by; this.setVar(t, L.ins.name, nx); again = L.by > 0 ? nx <= L.to : nx >= L.to; }
       else { L.idx++; again = L.idx < L.list.length; if (again) this.setVar(t, L.ins.name, L.list[L.idx]!); }
-      if (again) { f.pc = 0; this.iter(t, f.callBlock!); } else t.stack.pop();
+      if (again) { f.pc = 0; this.iter(t, f.callBlock!); } else { t.stack.pop(); this.cb.onLoopEnd?.(f.callBlock!, t.stack.filter((x) => x.kind === 'loop').length, this.time); }
     } catch (e) { this.failGeneric(e, t, t.current); }
   }
   private killTask(k: Task): void {

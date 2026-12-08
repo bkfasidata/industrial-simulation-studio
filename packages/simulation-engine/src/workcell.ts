@@ -49,6 +49,8 @@ export class Workcell {
   // ----- collision -----
   collision = new CollisionEngine(); collisionMode: CollisionMode = 'disabled'; collisionEvery = 4;
   private colTick = 0; private activePairs = new Set<string>(); private newHits: CollisionHit[] = []; private staticPoses = new Map<string, Mat4>();
+  onEvent?: (type: 'product-generated' | 'product-picked' | 'product-placed', data: { object: string; device: string }) => void;
+  scales = { robotSpeed: 1, conveyorSpeed: 1 };
   /** Owners currently in collision (renderer paints them red). */
   colliding = new Set<string>(); lastHits: CollisionHit[] = [];
 
@@ -147,7 +149,7 @@ export class Workcell {
       get bus() { return w.bus; }, get objects() { return w.objects; }, get physics() { return w.physics; },
       worldMatrix: (id) => w.worldMatrix(id),
       robot: (id) => { const d = w.devices.get(id); return d instanceof RobotDevice ? d : undefined; },
-      signalId: (d, l) => `${d}.${l}`, log: (l, m) => w.log(l, m),
+      signalId: (d, l) => `${d}.${l}`, log: (l, m) => w.log(l, m), emit: (t, d) => w.onEvent?.(t, d), get scales() { return w.scales; },
     };
   }
   /** Static world matrix (translation+rotation chain; scale is ignored for device frames). */
@@ -171,6 +173,7 @@ export class Workcell {
   step(dt: number): void {
     this.bus.step(dt);
     const order = [...this.devices.values()].sort((a, b) => a.phase - b.phase);
+    for (const d of this.devices.values()) if (d instanceof RobotDevice) d.scaleSpeed = this.scales.robotSpeed;
     for (const d of order) d.step(dt, this.cx);
     if (this.physics) { const p = this.collisionPoses(); this.physics.setKinematicPoses(p); this.physics.step(dt); }
     this.bus.propagate(); this.runCollisionCheck();

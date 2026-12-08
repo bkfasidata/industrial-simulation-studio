@@ -10,3 +10,5 @@ export * from './collision';
 export * from './adapters';
 export * from './reachability';
 export * from './physics';
+export * from './analytics';
+export * from './scenario';
