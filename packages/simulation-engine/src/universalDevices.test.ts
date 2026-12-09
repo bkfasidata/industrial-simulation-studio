@@ -72,7 +72,7 @@ describe.skipIf(!have)('the two-robot acceptance workcell on the real engine', (
   });
 
   describe('E3Z-LS61: the 5 behaviorCases of validation.json on the real runtime', () => {
-    const cases = () => (importPackage(new Uint8Array(readFileSync(FILES.sensor)), 'x.isssensor') as { ok: true; pkg: { validation: { behaviorCases: { id: string; initial: { productCenterInDetectionFrameMm: number[]; activeOn?: boolean; bound: boolean }; expected: { detected: boolean; di: boolean } }[] } } }).pkg.validation.behaviorCases;
+    const cases = () => (importPackage(new Uint8Array(readFileSync(FILES.sensor)), 'x.isssensor') as unknown as { ok: true; pkg: { validation: { behaviorCases: { id: string; initial: { productCenterInDetectionFrameMm: number[]; activeOn?: boolean; bound: boolean }; expected: { detected: boolean; di: boolean } }[] } } }).pkg.validation.behaviorCases;
     it.each([['inside'], ['beyond_range'], ['side_miss'], ['behind'], ['reverse_polarity']])('%s — on a sensor that is moved AND rotated', (name) => {
       const c = cases().find((x) => x.id === name)!;
       const d2: DemoProject = { ...demo, objects: demo.objects.map((o) => (o.id === DEMO.sensor ? { ...o, position: [-300, 140, 800] as [number, number, number], rotation: [0, 0, Math.sin(0.5), Math.cos(0.5)] as [number, number, number, number], device: { ...o.device!, params: { ...o.device!.params, ...(c.initial.activeOn === false ? { activeOn: false } : {}) } } } : o)) };
@@ -135,7 +135,7 @@ describe.skipIf(!have)('the two-robot acceptance workcell on the real engine', (
     sim.resumeController(DEMO.ctlMg); expect(finishAll(sim).ok).toBe(true); expect(sim.controllers.get(DEMO.ctlMg)!.interp.state).toBe('completed');
     // stop in the middle of a move
     const w2 = world(demo, 'warn').sim; w2.workcell.setObjectPose(DEMO.part, [...DEMO.partInZone]); w2.startAll(); const m = robotOf(w2, DEMO.mg); w2.runUntil(() => m.mc.busy && w2.time > 0.05, 30, DT); w2.runUntil(() => false, 0.1, DT); expect(m.mc.busy).toBe(true); w2.stopController(DEMO.ctlMg); // stopped in the middle of a MoveJ
-    expect(w2.controllers.get(DEMO.ctlMg)!.interp.state).toBe('ready'); expect(m.mc.busy).toBe(false); const at = [...m.mc.joints]; w2.runUntil(() => false, 0.5, DT); expect(m.mc.joints).toEqual(at); expect(m.checkLimits?.(at) ?? null).toBeNull();
+    expect(w2.controllers.get(DEMO.ctlMg)!.interp.state).toBe('ready'); expect(m.mc.busy).toBe(false); const at = [...m.mc.joints]; w2.runUntil(() => false, 0.5, DT); expect(m.mc.joints).toEqual(at); expect(m.packageSolver.checkLimits(at)).toBeNull();
     expect(w2.controllers.get(DEMO.ctlCr)!.interp.state).not.toBe('ready'); // the other controller keeps its own state
     w2.pauseAll(); expect([...w2.controllers.values()].every((r) => r.interp.state !== 'running')).toBe(true); w2.resumeAll(); w2.stopAll(); expect([...w2.controllers.values()].every((r) => r.interp.state === 'ready')).toBe(true);
     // the program can be started again after a Stop
