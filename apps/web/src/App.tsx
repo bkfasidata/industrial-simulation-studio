@@ -24,16 +24,19 @@ import { ConsolePanel, SimPanel, MeasurePanel } from './components/BottomPanel';
 import { BuilderDialog } from './components/BuilderDialog';
 import { StepImportDialog, UrdfImportDialog, DobotExportDialog } from './components/Dialogs3';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { ControllerPanel } from './components/ControllerPanel';
+import { SensorSetupDialog } from './components/SensorSetup';
+import { loadLibrary } from './state/packages';
 import { fitAll, focusObjects, setView, type ViewName } from './components/viewApi';
 
 const builderOpen = { open: () => {} };
 const wrap = (C: () => JSX.Element | null, name: string) => () => <ErrorBoundary name={name}><C /></ErrorBoundary>;
 const COMPONENTS: Record<string, React.FunctionComponent<IDockviewPanelProps>> = {
   viewport: wrap(Viewport, 'viewport'), library: wrap(() => <LibraryPanel openBuilder={() => builderOpen.open()} />, 'library'), tree: wrap(SceneTreePanel, 'tree'),
-  props: wrap(PropertiesPanel, 'props'), robot: wrap(RobotPanel, 'robot'), studio: wrap(StudioPanel, 'studio'), analysis: wrap(AnalysisPanel, 'analysis'), collision: wrap(CollisionPanel, 'collision'), reach: wrap(ReachPanel, 'reach'), trajectory: wrap(TrajectoryPanel, 'trajectory'), inspector: wrap(InspectorPanel, 'inspector'), io: wrap(IoPanel, 'io'),
+  props: wrap(PropertiesPanel, 'props'), robot: wrap(RobotPanel, 'robot'), studio: wrap(StudioPanel, 'studio'), analysis: wrap(AnalysisPanel, 'analysis'), collision: wrap(CollisionPanel, 'collision'), reach: wrap(ReachPanel, 'reach'), trajectory: wrap(TrajectoryPanel, 'trajectory'), controller: wrap(ControllerPanel, 'controller'), inspector: wrap(InspectorPanel, 'inspector'), io: wrap(IoPanel, 'io'),
   console: wrap(() => <ConsolePanel />, 'console'), warnings: wrap(() => <ConsolePanel only="warn" />, 'warn'), sim: wrap(SimPanel, 'sim'), measure: wrap(MeasurePanel, 'measure'),
 };
-const TITLES: Record<string, string> = { viewport: 'Không gian 3D', library: 'Thư viện', tree: 'Scene Tree', props: 'Thuộc tính', robot: 'Điều khiển robot', studio: 'Lập trình Blockly', analysis: 'Phân tích', collision: 'Collision', reach: 'Vùng làm việc', trajectory: 'Quỹ đạo', inspector: 'Kiểm tra trạng thái', io: 'I/O Mapping', console: 'Console', warnings: 'Cảnh báo', sim: 'Mô phỏng', measure: 'Đo lường' };
+const TITLES: Record<string, string> = { viewport: 'Không gian 3D', library: 'Thư viện', tree: 'Scene Tree', props: 'Thuộc tính', robot: 'Điều khiển robot', studio: 'Lập trình Blockly', analysis: 'Phân tích', collision: 'Collision', reach: 'Vùng làm việc', trajectory: 'Quỹ đạo', inspector: 'Kiểm tra trạng thái', controller: 'Controller', io: 'I/O Mapping', console: 'Console', warnings: 'Cảnh báo', sim: 'Mô phỏng', measure: 'Đo lường' };
 
 function TB({ icon, label, on, onClick, disabled, id }: { icon: JSX.Element; label: string; on?: boolean; onClick: () => void; disabled?: boolean; id?: string }) {
   return <button className={`btn ${on ? 'btn-on' : ''}`} title={label} aria-label={label} data-testid={id} disabled={disabled} onClick={onClick}>{icon}</button>;
@@ -72,7 +75,7 @@ export function App() {
   builderOpen.open = () => setDialog('builder');
   useEffect(() => { document.documentElement.classList.toggle('dark', s.dark); }, [s.dark]);
   useEffect(() => {
-    void bootEngines().then(() => restoreLast()).then(() => startAutosave());
+    void bootEngines().then(() => loadLibrary()).then(() => restoreLast()).then(() => startAutosave());
     const onErr = (e: ErrorEvent) => logger.error('app', e.message); window.addEventListener('error', onErr);
     const onRej = (e: PromiseRejectionEvent) => logger.error('app', String(e.reason)); window.addEventListener('unhandledrejection', onRej);
     const beforeUnload = (e: BeforeUnloadEvent) => { if (useStore.getState().dirty) { flushSimToStore(); void saveProject(); e.preventDefault(); } };
@@ -102,7 +105,7 @@ export function App() {
     for (const id of ['analysis', 'reach', 'trajectory']) e.api.addPanel({ id, component: id, title: TITLES[id]!, position: { referencePanel: 'props', direction: 'within' } });
     e.api.addPanel({ id: 'studio', component: 'studio', title: TITLES.studio!, position: { referencePanel: 'props', direction: 'within' }, renderer: 'always' });
     e.api.addPanel({ id: 'console', component: 'console', title: TITLES.console!, position: { referencePanel: 'viewport', direction: 'below' }, initialHeight: 190 });
-    for (const id of ['warnings', 'inspector', 'io', 'collision', 'sim', 'measure']) e.api.addPanel({ id, component: id, title: TITLES[id]!, position: { referencePanel: 'console', direction: 'within' } });
+    for (const id of ['warnings', 'inspector', 'controller', 'io', 'collision', 'sim', 'measure']) e.api.addPanel({ id, component: id, title: TITLES[id]!, position: { referencePanel: 'console', direction: 'within' } });
     e.api.getPanel('console')?.api.setActive(); e.api.getPanel('props')?.api.setActive();
     (window as unknown as { __dock: DockviewApi }).__dock = e.api;
   };
@@ -111,7 +114,7 @@ export function App() {
     actions.setUi({ workspace: w });
     if (w === 'project') setDialog('project'); else if (w === 'settings') setDialog('settings');
     else if (w === 'design') { activate('props'); activate('library'); api.current?.getPanel('props')?.group.api.setSize({ width: 340 }); } else if (w === 'program') { activate('studio'); activate('inspector'); api.current?.getPanel('studio')?.group.api.setSize({ width: 620 }); }
-    else if (w === 'simulate') { activate('robot'); activate('io'); } else if (w === 'analyze') { activate('analysis'); activate('collision'); api.current?.getPanel('analysis')?.group.api.setSize({ width: 640 }); } else if (w === 'library') activate('library');
+    else if (w === 'simulate') { activate('robot'); activate('controller'); } else if (w === 'analyze') { activate('analysis'); activate('collision'); api.current?.getPanel('analysis')?.group.api.setSize({ width: 640 }); } else if (w === 'library') activate('library');
   };
   const tool = (t: Tool, label: string, icon: JSX.Element, id: string) => <TB id={id} icon={icon} label={label} on={s.tool === t} onClick={() => actions.setUi({ tool: t })} />;
   const NAV: [typeof s.workspace, string][] = [['project', 'Dự án'], ['design', 'Thiết kế'], ['program', 'Lập trình'], ['simulate', 'Mô phỏng'], ['analyze', 'Phân tích'], ['library', 'Thư viện thiết bị'], ['settings', 'Cài đặt']];
@@ -140,6 +143,7 @@ export function App() {
         <TB icon={<Home size={14} />} label="Reset View" id="tb-resetview" onClick={() => setView('iso')} />
         <TB icon={<BoxIcon size={14} />} label={s.camera.orthographic ? 'Orthographic' : 'Perspective'} id="tb-ortho" on={s.camera.orthographic} onClick={() => actions.setCamera({ ...s.camera, orthographic: !s.camera.orthographic })} />
         <label className="flex items-center gap-1 ml-1"><input type="checkbox" checked={s.wireframe} onChange={(e) => actions.setUi({ wireframe: e.target.checked })} />Wireframe</label>
+        <label className="flex items-center gap-1"><input type="checkbox" data-testid="toggle-grid" checked={s.showGrid} onChange={(e) => actions.setUi({ showGrid: e.target.checked })} />Lưới</label>
         <label className="flex items-center gap-1"><input type="checkbox" checked={s.showBBox} onChange={(e) => actions.setUi({ showBBox: e.target.checked })} />BBox</label>
         <TB icon={s.dark ? <Sun size={14} /> : <Moon size={14} />} label="Light/Dark" id="tb-theme" onClick={() => actions.setUi({ dark: !s.dark })} />
       </div>
@@ -154,6 +158,7 @@ export function App() {
       {dialog === 'project' && <ProjectDialog onClose={() => setDialog(null)} />}
       {dialog === 'settings' && <SettingsDialog onClose={() => setDialog(null)} />}
       {dialog === 'builder' && <BuilderDialog onClose={() => setDialog(null)} />}
+      {s.dialogReq?.startsWith('sensor:') && <SensorSetupDialog id={s.dialogReq.slice(7)} onClose={() => useStore.setState({ dialogReq: null })} />}
       {s.dialogReq === 'step' && <StepImportDialog onClose={() => useStore.setState({ dialogReq: null })} />}
       {s.dialogReq === 'urdf' && <UrdfImportDialog onClose={() => useStore.setState({ dialogReq: null })} />}
       {s.dialogReq === 'dobot' && <DobotExportDialog onClose={() => useStore.setState({ dialogReq: null })} />}

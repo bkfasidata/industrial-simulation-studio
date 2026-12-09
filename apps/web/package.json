@@ -15,6 +15,7 @@
     "@iss/kinematics-engine": "workspace:*",
     "@iss/motion-engine": "workspace:*",
     "@iss/device-engine": "workspace:*",
+    "@iss/device-package": "workspace:*",
     "@iss/project-manager": "workspace:*",
     "@iss/program-runtime": "workspace:*",
     "react": "^18.3.1",

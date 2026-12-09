@@ -7,6 +7,8 @@ import { useStore, actions } from '../state/store';
 import { getAssetTemplate, missing } from '../state/assets';
 import { MG400_DEF_ID, sim, useSim } from '../state/sim';
 import { RobotView } from './RobotView';
+import { ControllerBoxView, DetectorZone, PackageDeviceView } from './PackageViews';
+import { ObjectDetectorDevice } from '@iss/simulation-engine';
 import { DeviceView } from './DeviceView';
 import { ErrorBoundary } from './ErrorBoundary';
 import { objRefs } from './viewApi';
@@ -31,7 +33,7 @@ function Primitive({ o }: { o: ReturnType<typeof useStore.getState>['objects'][s
   const p = o.primitive!; const s = p.size; const color = o.color ?? '#6d8fc7'; const wire = useStore((st) => st.wireframe);
   const m = <meshStandardMaterial color={color} metalness={0.2} roughness={0.6} wireframe={wire} side={p.shape === 'plane' ? 2 : 0} />;
   switch (p.shape) {
-    case 'box': return <mesh><boxGeometry args={[s[0] ?? 100, s[1] ?? 100, s[2] ?? 100]} />{m}</mesh>;
+    case 'box': return <mesh castShadow receiveShadow><boxGeometry args={[s[0] ?? 100, s[1] ?? 100, s[2] ?? 100]} />{m}</mesh>;
     case 'cylinder': return <mesh rotation={[Math.PI / 2, 0, 0]}><cylinderGeometry args={[s[0] ?? 50, s[0] ?? 50, s[1] ?? 100, 32]} />{m}</mesh>;
     case 'cone': return <mesh rotation={[Math.PI / 2, 0, 0]}><coneGeometry args={[s[0] ?? 50, s[1] ?? 100, 32]} />{m}</mesh>;
     case 'sphere': return <mesh><sphereGeometry args={[s[0] ?? 50, 32, 16]} />{m}</mesh>;
@@ -55,7 +57,7 @@ export function ObjectNode({ id }: { id: string }) {
   const o = useStore((s) => s.objects[id]);
   const kids = useStore(useShallow((s) => s.order.filter((c) => s.objects[c]?.parentId === id)));
   const selected = useStore((s) => s.selection.includes(id)); const showBBox = useStore((s) => s.showBBox);
-  const defs = useStore((s) => s.deviceDefs); const showLabels = useStore((s) => s.showLabels);
+  const defs = useStore((s) => s.deviceDefs); const packageKeys = useStore(useShallow((s) => s.packages.map((p) => p.key))); const showLabels = useStore((s) => s.showLabels);
   const [grp, setGrp] = useState<Group | null>(null); const hot = useSim((s) => s.colliding.includes(id)); const zones = useStore((s) => s.layers.zones);
   useEffect(() => { if (grp) { objRefs.set(id, grp); grp.userData.id = id; } return () => { objRefs.delete(id); }; }, [grp, id]);
   // objects driven by the simulation (products, a gripper mounted on a robot) follow the engine, not the stored transform
@@ -69,15 +71,24 @@ export function ObjectNode({ id }: { id: string }) {
     if (o.locked) { actions.select([id]); return; }
     actions.select(e.shiftKey ? (sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]) : [id]);
   };
+  const onDouble = (e: ThreeEvent<MouseEvent>) => {
+    const ctl = o.kind === 'controller' ? o.controllerId : useStore.getState().controllers.find((c) => c.robotId === id)?.id;
+    if (ctl) { e.stopPropagation(); actions.setActiveController(ctl); actions.setUi({ workspace: 'program' }); document.querySelector<HTMLButtonElement>('[data-testid="nav-program"]')?.click(); return; }
+    if (o.kind === 'device' && packageKeys.includes(o.device?.definitionId ?? '') && sim.workcell.devices.get(id) instanceof ObjectDetectorDevice) { e.stopPropagation(); useStore.setState({ dialogReq: `sensor:${id}` }); }
+  };
   const def = o.device ? defs.find((d) => d.id === o.device!.definitionId) : undefined;
+  const isPkg = !!o.device && packageKeys.includes(o.device.definitionId);
   return (
-    <group ref={setGrp} position={o.position} quaternion={o.rotation} scale={o.scale} visible={o.visible} onClick={onClick}>
+    <group ref={setGrp} position={o.position} quaternion={o.rotation} scale={o.scale} visible={o.visible} onClick={onClick} onDoubleClick={onDouble}>
       <ErrorBoundary name={`obj:${o.name}`} fallback={<mesh><boxGeometry args={[60, 60, 60]} /><meshBasicMaterial color="red" wireframe /></mesh>}>
         {o.kind === 'primitive' && o.primitive && <Primitive o={o} />}
         {o.kind === 'asset' && o.assetId && <AssetModel assetId={o.assetId} />}
         {o.kind === 'device' && o.device?.definitionId === MG400_DEF_ID && <RobotView id={id} />}
-        {o.kind === 'device' && def && <DeviceView id={id} def={def} />}
-        {zones && o.kind === 'device' && def?.type === 'sensor' && <SensorZone id={id} p={{ ...def.parameters, ...(o.device?.params ?? {}) }} />}
+        {o.kind === 'device' && isPkg && <PackageDeviceView id={id} pkgKey={o.device!.definitionId} />}
+        {o.kind === 'device' && isPkg && zones && o.device?.params?.showZone !== false && def?.type === 'sensor' && <DetectorZone id={id} pkgKey={o.device!.definitionId} />}
+        {o.kind === 'controller' && o.controllerId && <ControllerBoxView controllerId={o.controllerId} />}
+        {o.kind === 'device' && def && !isPkg && <DeviceView id={id} def={def} />}
+        {zones && o.kind === 'device' && !isPkg && def?.type === 'sensor' && <SensorZone id={id} p={{ ...def.parameters, ...(o.device?.params ?? {}) }} />}
         {o.kind === 'frame' && <axesHelper args={[o.primitive?.size[0] ?? 100]} />}
         {o.kind === 'reference-point' && <mesh><sphereGeometry args={[5, 12, 12]} /><meshBasicMaterial color="#ffb020" /></mesh>}
       </ErrorBoundary>

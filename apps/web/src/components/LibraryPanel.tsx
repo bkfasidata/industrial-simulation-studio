@@ -5,6 +5,7 @@ import { quat } from '@iss/core';
 import { actions, useStore } from '../state/store';
 import { importAssetFile } from '../state/assets';
 import { MG400_DEF_ID } from '../state/sim';
+import { PackageLibrary } from './PackageLibrary';
 import { createConveyorDefinition, createCylinderDefinition, createProductSourceDefinition, createSensorDefinition, createWorkcellGripperDefinition, type DeviceDefinition } from '@iss/device-engine';
 import type { SceneObjectData } from '@iss/project-manager';
 
@@ -53,6 +54,7 @@ export function LibraryPanel({ openBuilder }: { openBuilder: () => void }) {
     <div className="scroll" data-testid="library" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); void doImport(e.dataTransfer.files); }}>
       <div className="sec"><input className="inp" placeholder="Tìm kiếm thiết bị / tài nguyên…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
       <div className="sec"><h4>Hình học cơ bản</h4><div className="grid grid-cols-2 gap-1">{PRIMS.filter((p) => match(p.label)).map((p) => <button key={p.label} className="btn" onClick={() => addPrimitive(p)}>{p.icon}{p.label}</button>)}</div></div>
+      <PackageLibrary />
       <div className="sec"><h4>Thiết bị</h4>
         {match('robot dobot mg400') && <button className="btn w-full mb-1" data-testid="add-mg400" onClick={addRobot}><Bot size={14} />Robot DOBOT MG400 (URDF chính thức)</button>}
         {defs.filter((d) => match(d.name)).map((d) => <button key={d.id} className="btn w-full mb-1" onClick={() => actions.addObject({ name: d.name, kind: 'device', rotation: idq, position: [0, 0, 0], device: { definitionId: d.id, jointValues: {} } })}><Wrench size={14} />{d.name} <span className="lbl">({d.type})</span></button>)}

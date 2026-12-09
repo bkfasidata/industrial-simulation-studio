@@ -8,6 +8,8 @@ import { MG400_LIMITS_DEG, MG400_FLANGE_BELOW_J4_MM, forwardKinematics, basePose
 import { actions, useStore } from '../state/store';
 import { robots, useSim } from '../state/sim';
 import { objRefs } from './viewApi';
+import { PackageRobotDevice } from '@iss/simulation-engine';
+import { PkgRobotPanel } from './PkgRobotPanel';
 
 const JN = ['j1', 'j2', 'j3', 'j4'] as const;
 type FrameSel = 'base' | 'world' | 'tool';
@@ -37,6 +39,7 @@ export function RobotPanel() {
   const name = useStore((s) => (id ? s.objects[id]?.name : ''));
   if (!id) return <div className="p-2 lbl" data-testid="robot-empty">Chưa có robot trong scene. Thêm “Robot DOBOT MG400” từ Thư viện.</div>;
   const r = robots.get(id); if (!r) return null;
+  if (r instanceof PackageRobotDevice) return <PkgRobotPanel id={id} r={r} />;
   const j = r.mc.joints, tcp = r.mc.tcp, busy = r.mc.busy;
   const setJoints = (nj: number[]) => {
     if (busy) return setMsg('Robot đang chuyển động — dừng trước khi jog');

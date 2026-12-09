@@ -4,6 +4,7 @@ import { MG400_DEFINITION } from '@iss/device-engine';
 import { BlockRegistry, type ProgState, type Snapshot, type Value } from '@iss/program-runtime';
 import { RobotDevice, Simulation, initRapier, rapierReady, classifyPose, sampleWorkspace, clearWorkspaceCache, runScenario, buildReport, type Metrics, type CollisionRecord, type ScenarioResult, type CollisionMode, MG400_DEF_ID, buildCompileContext, compileProgramSet, type SetDiagnostic, type SimDevice } from '@iss/simulation-engine';
 import { MG400_LIMITS_DEG } from '@iss/kinematics-engine';
+import type { PackageSnapshot } from '@iss/device-package';
 import { useStore, actions } from './store';
 
 export { MG400_DEF_ID, MG400_LIMITS_DEG };
@@ -13,8 +14,10 @@ export const registry = new BlockRegistry();
 export const useSim = create<{
   tick: number; runtime: ProgState; runtimeError?: string; paused: boolean; speed: number; simTime: number; progTime: number;
   cycleTime: number | null; cycles: number; snapshot: Snapshot | null; registryVersion: number; pausedAt?: string;
+  /** per virtual controller: runtime state, error, mirrored ≈10 Hz */
+  controllers: Record<string, { state: ProgState; error?: string; blocks: string[] }>;
   collisions: CollisionRecord[]; collisionCounts: { run: number; idle: number }; colliding: string[]; metrics: Metrics | null; engineReady: boolean; physicsStats: { dynamic: number; sleeping: number; stepMs: number } | null; tickMs: number;
-}>(() => ({ tick: 0, runtime: 'idle', paused: false, speed: 1, simTime: 0, progTime: 0, cycleTime: null, cycles: 0, snapshot: null, registryVersion: 0, collisions: [], collisionCounts: { run: 0, idle: 0 }, colliding: [], metrics: null, engineReady: false, physicsStats: null, tickMs: 0 }));
+}>(() => ({ tick: 0, runtime: 'idle', paused: false, speed: 1, simTime: 0, progTime: 0, cycleTime: null, cycles: 0, snapshot: null, registryVersion: 0, controllers: {}, collisions: [], collisionCounts: { run: 0, idle: 0 }, colliding: [], metrics: null, engineReady: false, physicsStats: null, tickMs: 0 }));
 
 let loopTimes = new Map<string, number>(); let outerBlock: string | null = null;
 export const sim: Simulation = new Simulation((l, m) => logger.log(l, 'sim', m), {
@@ -74,15 +77,59 @@ function captureLiveRobots(objects: ReturnType<typeof useStore.getState>['object
 }
 function inputFromStore(live: boolean) {
   const s = useStore.getState();
-  return { objects: Object.values(live ? captureLiveRobots(s.objects) : s.objects).sort((a, b) => s.order.indexOf(a.id) - s.order.indexOf(b.id)), deviceDefs: s.deviceDefs, points: s.points, connections: s.connections, signalNames: s.signalNames, assets: s.assets };
+  return { objects: Object.values(live ? captureLiveRobots(s.objects) : s.objects).sort((a, b) => s.order.indexOf(a.id) - s.order.indexOf(b.id)), deviceDefs: s.deviceDefs, points: s.points, connections: s.connections, signalNames: s.signalNames, assets: s.assets, packages: Object.fromEntries(s.packages.map((p) => [p.key, p as unknown as PackageSnapshot])), controllers: s.controllers };
 }
 export function syncSimWithScene(force = false): void {
-  if (running() && !force) { pending = true; return; }
+  if ((running() || controllersLive()) && !force) { pending = true; return; }
   sim.interp.stop(); applyModes(); sim.build(inputFromStore(true)); pristine = true; pending = false;
   registry.syncDevices([MG400_DEFINITION, ...[...sim.workcell.devices.values()].map((d) => d.def)]);
-  useSim.setState((s) => ({ registryVersion: s.registryVersion + 1 }));
+  mirrorControllers(); useSim.setState((s) => ({ registryVersion: s.registryVersion + 1 }));
 }
-function pendingRebuildIfAny(): void { if (pending && !running()) syncSimWithScene(); }
+// ---------- virtual controllers ----------
+const LIVE = ['running', 'waiting', 'paused'];
+export function mirrorControllers(): void {
+  const out: ReturnType<typeof useSim.getState>['controllers'] = {};
+  for (const rt of sim.controllers.values()) out[rt.id] = { state: rt.interp.state, error: rt.interp.error?.message, blocks: rt.activeBlocks };
+  useSim.setState({ controllers: out });
+  const act = useStore.getState().activeControllerId; const rt = act ? sim.controllers.get(act) : undefined; if (rt) useStore.setState({ activeBlocks: rt.activeBlocks });
+}
+sim.onControllerChange = (id) => {
+  mirrorControllers(); const rt = sim.controllers.get(id); if (!rt) return;
+  if (rt.interp.state === 'error' && rt.interp.error) logger.error('controller', `[${rt.name}] lỗi tại khối ${rt.interp.error.blockId ?? '?'}: ${rt.interp.error.message}`);
+  if (rt.interp.state === 'completed') logger.info('controller', `[${rt.name}] hoàn tất tại ${sim.time.toFixed(2)} s`);
+};
+export const controllersLive = (): boolean => [...sim.controllers.values()].some((r) => LIVE.includes(r.interp.state));
+/** Compile the programs of every controller with ITS OWN context (own robot, own ports) and load them into the controller runtimes. */
+export function compileControllers(only?: string): boolean {
+  const st = useStore.getState(); let ok = true; const all: SetDiagnostic[] = [];
+  for (const c of st.controllers) {
+    if (only && c.id !== only) continue; if (!sim.controllers.has(c.id)) continue;
+    const progs = st.programs.filter((p) => p.controllerId === c.id); if (!progs.length) { logger.warn('compiler', `Controller "${c.name}" chưa có chương trình`); continue; }
+    const r = compileProgramSet(progs.map((p) => ({ id: p.id, name: p.name, main: p.main, workspace: p.workspace })), buildCompileContext(sim.workcell, registry, c.id));
+    all.push(...r.diagnostics); if (r.hasErrors) { ok = false; r.diagnostics.filter((d) => d.severity === 'error').forEach((d) => logger.error('compiler', `[${c.name}] ${d.message}${d.blockId ? ` (khối ${d.blockId})` : ''}`)); continue; }
+    sim.loadController(c.id, r.program);
+  }
+  useStore.setState({ diagnostics: all }); return ok;
+}
+function prepareControllerRun(): void { if (!pristine || [...sim.controllers.values()].some((r) => ['completed', 'error'].includes(r.interp.state))) { sim.reset(); syncPointsAndIo(); } pristine = false; }
+export function runController(id: string): boolean {
+  const rt = sim.controllers.get(id); if (!rt) return false; if (LIVE.includes(rt.interp.state)) return false;
+  prepareControllerRun(); if (!compileControllers()) { mirrorControllers(); return false; }
+  sim.startController(id); logger.info('controller', `Chạy ${rt.name}`); mirrorControllers(); return true;
+}
+export function runAllControllers(): boolean {
+  if (controllersLive()) return false; prepareControllerRun(); if (!compileControllers()) { mirrorControllers(); return false; }
+  sim.startAll(); logger.info('controller', 'Chạy tất cả controller'); mirrorControllers(); return true;
+}
+export const pauseController = (id: string) => { sim.pauseController(id); mirrorControllers(); };
+export const resumeController = (id: string) => { sim.resumeController(id); mirrorControllers(); };
+export const stopController = (id: string) => { sim.stopController(id); mirrorControllers(); };
+export const pauseAllControllers = () => { sim.pauseAll(); mirrorControllers(); };
+export const resumeAllControllers = () => { sim.resumeAll(); mirrorControllers(); };
+export const stopAllControllers = () => { sim.stopAll(); mirrorControllers(); };
+export function resetAllControllers(): void { sim.reset(); syncPointsAndIo(); pristine = true; mirrorControllers(); useStore.setState({ activeBlocks: [] }); }
+
+function pendingRebuildIfAny(): void { if (pending && !running() && !controllersLive()) syncSimWithScene(); }
 /** Cheap in-place updates that must not reset the world. */
 export function syncPointsAndIo(): void {
   const s = useStore.getState(); sim.workcell.input = { ...sim.workcell.input, points: s.points, connections: s.connections, signalNames: s.signalNames };

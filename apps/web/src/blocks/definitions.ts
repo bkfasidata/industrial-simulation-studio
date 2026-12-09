@@ -29,13 +29,16 @@ const live = (gen: () => Opt[]) => new LiveDropdown(gen) as unknown as Blockly.F
 
 // ---------- live option sources ----------
 const names = () => useStore.getState().objects;
+/** The controller whose program is being edited: its blocks may only reference ITS robot, ITS ports and ITS teaching points. */
+const scope = (): { id: string; robotId: string } | null => { const s = useStore.getState(); const c = s.controllers.find((x) => x.id === s.activeControllerId); return c ? { id: c.id, robotId: c.robotId } : null; };
+const scopedKey = (): string | null => { const c = scope(); const d = c && sim.workcell.devices.get(c.robotId); return d ? deviceKey(d.def) : null; };
 const devOpts = (filter: (key: string, type: string) => boolean = () => true): Opt[] =>
-  [...sim.workcell.devices.values()].filter((d) => filter(deviceKey(d.def), d.def.type)).map((d) => [names()[d.id]?.name ?? d.name, d.id]);
+  [...sim.workcell.devices.values()].filter((d) => { const c = scope(); return (!c || d.id === c.robotId) && filter(deviceKey(d.def), d.def.type); }).map((d) => [names()[d.id]?.name ?? d.name, d.id]);
 const robotOpts = (): Opt[] => devOpts((_k, t) => t === 'robot');
-const pointOpts = (devField: () => string): Opt[] => { const dev = devField(); return useStore.getState().points.filter((p) => !dev || p.deviceId === dev).map((p) => [p.name, p.id]); };
+const pointOpts = (devField: () => string): Opt[] => { const dev = scope()?.robotId ?? devField(); return useStore.getState().points.filter((p) => !dev || p.deviceId === dev).map((p) => [p.name, p.id]); };
 type SigFilter = 'all' | 'wbool' | 'wnum';
-const sigOpts = (f: SigFilter): Opt[] => [...sim.workcell.bus.signals.values()].filter((s) => f === 'all' || (f === 'wbool' ? s.writable && s.type === 'bool' : s.writable && s.type === 'number')).map((s) => [s.name, s.id]);
-const edgeSigOpts = (): Opt[] => [...sim.workcell.bus.signals.values()].filter((s) => s.type === 'bool').map((s) => [s.name, s.id]);
+const sigOpts = (f: SigFilter): Opt[] => [...sim.workcell.bus.signals.values()].filter((s) => { const c = scope(); return !c || s.id.startsWith(`${c.id}.`); }).filter((s) => f === 'all' || (f === 'wbool' ? s.writable && s.type === 'bool' : s.writable && s.type === 'number')).map((s) => [s.name, s.id]);
+const edgeSigOpts = (): Opt[] => [...sim.workcell.bus.signals.values()].filter((s) => { const c = scope(); return !c || s.id.startsWith(`${c.id}.`); }).filter((s) => s.type === 'bool').map((s) => [s.name, s.id]);
 const taskNames = (): Opt[] => { const ws = Blockly.getMainWorkspace() as Blockly.WorkspaceSvg | null; const out: Opt[] = []; ws?.getBlocksByType(ISS.TASK, false).forEach((b) => { const n = String(b.getFieldValue('NAME') ?? ''); if (n) out.push([n, n]); }); return out; };
 const stateOpts = (devField: () => string): Opt[] => { const d = sim.workcell.devices.get(devField()); return (d?.def.states ?? (devField() ? [] : MG400_DEFINITION.states)).map((s) => [s.name, s.id]); };
 
@@ -149,10 +152,10 @@ function deviceBlockTb(s: DeviceBlockSpec): TB {
 }
 export function buildToolbox(): Blockly.utils.toolbox.ToolboxInfo {
   const cat = (name: string, colour: number, contents: TB[], extra: TB = {}): TB => ({ kind: 'category', name, colour, contents, ...extra });
-  const dyn = (g: ToolboxGroup): TB[] => registry.byGroup(g).map(deviceBlockTb);
+  const sk = scopedKey(); const dyn = (g: ToolboxGroup): TB[] => registry.byGroup(g).filter((s) => !scope() || s.key === sk).map(deviceBlockTb);
   const out: TB[] = [];
   out.push(cat(GROUP_LABELS.program, GROUP_COLOUR.program, [blk(ISS.START), blk(ISS.ON_START), blk(ISS.STOP), blk(ISS.LOG, { inputs: { MSG: shadowText('xin chào') } }), blk(ISS.COMMENT)]));
-  if (registry.byGroup('motion').length) out.push(cat(GROUP_LABELS.motion, GROUP_COLOUR.motion, dyn('motion')));
+  if (dyn('motion').length) out.push(cat(GROUP_LABELS.motion, GROUP_COLOUR.motion, dyn('motion')));
   out.push(cat(GROUP_LABELS.position, GROUP_COLOUR.position, [blk(ISS.POINT), blk(ISS.CART, { inputs: { X: num(300), Y: num(0), Z: num(200), R: num(0) } }), blk(ISS.JOINT, { inputs: { J1: num(0), J2: num(0), J3: num(0), J4: num(0) } }), blk(ISS.POS_GET), blk(ISS.POS_SET, { inputs: { VALUE: num(0) } }), blk(ISS.POS_OFFSET, { inputs: { DX: num(0), DY: num(0), DZ: num(0), DR: num(0) } }), blk(ISS.CUR_POS)]));
   const devGroups: ToolboxGroup[] = ['device', 'pneumatic', 'gripper', 'conveyor', 'sensor'];
   for (const g of devGroups) {
@@ -170,4 +173,4 @@ export function buildToolbox(): Blockly.utils.toolbox.ToolboxInfo {
   out.push(cat(GROUP_LABELS.tasks, GROUP_COLOUR.tasks, [blk(ISS.TASK), blk(ISS.TASK_START), blk(ISS.TASK_STOP), blk(ISS.TASK_WAIT), blk(ISS.WAIT_ALL), blk(ISS.PARALLEL), blk(ISS.ON_SIGNAL)]));
   return { kind: 'categoryToolbox', contents: out } as unknown as Blockly.utils.toolbox.ToolboxInfo;
 }
-export const toolboxSignature = (): string => JSON.stringify(buildToolbox());
+export const toolboxSignature = (): string => JSON.stringify(buildToolbox()) + (scope()?.id ?? '');

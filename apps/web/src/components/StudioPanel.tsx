@@ -4,7 +4,7 @@ import { WorkspaceSearch } from '@blockly/plugin-workspace-search';
 import { Play, Pause, Square, RotateCcw, StepForward, ArrowDownToLine, Undo2, Redo2, CheckCircle2, FileJson, Plus, Copy, Trash2, Star, Upload, Download, Pencil, Bug } from 'lucide-react';
 import { logger } from '@iss/core';
 import { actions, useStore } from '../state/store';
-import { compileAll, pauseProgram, resetProgram, resumeProgram, runProgram, setBreakpoint, setSpeed, sim, stepProgram, stopProgram, useSim, registry } from '../state/sim';
+import { compileAll, mirrorControllers, pauseAllControllers, pauseController, resetAllControllers, resumeAllControllers, resumeController, runAllControllers, runController, stopAllControllers, stopController, pauseProgram, resetProgram, resumeProgram, runProgram, setBreakpoint, setSpeed, sim, stepProgram, stopProgram, useSim, registry } from '../state/sim';
 import { buildToolbox, defineStaticBlocks, defineTombstones, syncBlocklyWithRegistry, toolboxSignature, LiveDropdown } from '../blocks/definitions';
 
 let bpRegistered = false;
@@ -26,11 +26,13 @@ function paintBreakpoints(ws: Blockly.WorkspaceSvg): void {
 /** Programming Studio: Blockly workspace + program management + debugger toolbar. */
 export function StudioPanel() {
   const host = useRef<HTMLDivElement>(null); const wsRef = useRef<Blockly.WorkspaceSvg | null>(null); const loaded = useRef<{ id: string; json: string }>({ id: '', json: '' });
-  const programs = useStore((s) => s.programs); const activeId = useStore((s) => s.activeProgramId); const diagnostics = useStore((s) => s.diagnostics);
+  const allPrograms = useStore((s) => s.programs); const controllers = useStore((s) => s.controllers); const activeCtl = useStore((s) => s.activeControllerId); const activeId = useStore((s) => s.activeProgramId);
+  const programs = useMemo(() => (controllers.length ? allPrograms.filter((p) => p.controllerId === activeCtl) : allPrograms), [allPrograms, controllers.length, activeCtl]);
+  const ctl = useSim((s) => (activeCtl ? s.controllers[activeCtl] : undefined)); const multi = controllers.length > 0; const diagnostics = useStore((s) => s.diagnostics);
   const runtime = useSim((s) => s.runtime); const err = useSim((s) => s.runtimeError); const speed = useSim((s) => s.speed); const regV = useSim((s) => s.registryVersion); const paused = useSim((s) => s.paused);
-  const active = programs.find((p) => p.id === activeId) ?? programs[0]!;
+  const active = programs.find((p) => p.id === activeId) ?? programs[0] ?? allPrograms[0]!;
   const [irOpen, setIrOpen] = useState<unknown>(null); const fileRef = useRef<HTMLInputElement>(null);
-  const live = ['running', 'waiting', 'paused'].includes(runtime);
+  const live = multi ? ['running', 'waiting', 'paused'].includes(ctl?.state ?? '') : ['running', 'waiting', 'paused'].includes(runtime);
 
   // ----- create workspace once -----
   useEffect(() => {
@@ -66,7 +68,7 @@ export function StudioPanel() {
     const ws = wsRef.current; if (!ws) return; syncBlocklyWithRegistry();
     const sig = toolboxSignature(); if (sig !== lastTb.current) { lastTb.current = sig; ws.updateToolbox(buildToolbox()); }
     ws.getAllBlocks(false).forEach((b) => b.inputList.forEach((i) => i.fieldRow.forEach((f) => { if (f instanceof LiveDropdown) { f.forceRerender(); } })));
-  }, [regV, useStore((s) => s.points), useStore((s) => s.objects)]);
+  }, [regV, activeCtl, useStore((s) => s.points), useStore((s) => s.objects)]);
 
   // ----- execution highlight, error / warning / breakpoint markers -----
   useEffect(() => {
@@ -98,6 +100,7 @@ export function StudioPanel() {
   return (
     <div className="flex flex-col h-full" data-testid="studio">
       <div className="flex items-center gap-1 p-1 border-b border-line flex-wrap">
+        {multi && <select className="inp !w-44" data-testid="controller-select" title="Controller đang lập trình" value={activeCtl ?? ''} onChange={(e) => { actions.setActiveController(e.target.value); mirrorControllers(); }}>{controllers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}
         <select className="inp !w-40" data-testid="program-select" value={active.id} onChange={(e) => actions.setActiveProgram(e.target.value)}>{programs.map((p) => <option key={p.id} value={p.id}>{p.main ? '★ ' : ''}{p.name}</option>)}</select>
         <B id="prog-new" t="Tạo chương trình" i={<Plus size={12} />} on={() => { const n = prompt('Tên chương trình mới', `Chương trình ${programs.length + 1}`); if (n) actions.addProgram(n); }} />
         <B id="prog-rename" t="Đổi tên" i={<Pencil size={12} />} on={() => { const n = prompt('Tên mới', active.name); if (n) actions.renameProgram(active.id, n); }} />
@@ -111,17 +114,25 @@ export function StudioPanel() {
         <span className="w-px h-5 bg-line mx-1" />
         <B id="ws-undo" t="Undo (Blockly)" i={<Undo2 size={12} />} on={() => wsRef.current?.undo(false)} /><B id="ws-redo" t="Redo (Blockly)" i={<Redo2 size={12} />} on={() => wsRef.current?.undo(true)} />
         <span className="w-px h-5 bg-line mx-1" />
+        {multi ? <>
+          <B id="prog-run" t="Run controller này" i={<Play size={12} />} on={() => { if (activeCtl) runController(activeCtl); }} d={live} c="!bg-green-700 text-white" />
+          <B id="prog-pause" t="Pause controller này" i={<Pause size={12} />} on={() => activeCtl && pauseController(activeCtl)} d={ctl?.state !== 'running' && ctl?.state !== 'waiting'} />
+          <B id="prog-resume" t="Resume controller này" i={<Play size={12} />} on={() => activeCtl && resumeController(activeCtl)} d={ctl?.state !== 'paused'} />
+          <B id="prog-stop" t="Stop controller này" i={<Square size={12} />} on={() => activeCtl && stopController(activeCtl)} d={!live} />
+          <span className="w-px h-5 bg-line mx-1" />
+          <button className="btn !bg-green-700 text-white" data-testid="run-all" onClick={() => { runAllControllers(); }}>▶ Tất cả</button><button className="btn" data-testid="pause-all" onClick={pauseAllControllers}>⏸ Tất cả</button><button className="btn" data-testid="resume-all" onClick={resumeAllControllers}>⏵ Tất cả</button><button className="btn" data-testid="stop-all" onClick={stopAllControllers}>■ Tất cả</button>
+        </> : <>
         <B id="prog-run" t="Run" i={<Play size={12} />} on={() => { runProgram(); }} d={live} c="!bg-green-700 text-white" />
         <B id="prog-pause" t="Pause" i={<Pause size={12} />} on={pauseProgram} d={runtime === 'paused'} />
         <B id="prog-resume" t="Resume" i={<Play size={12} />} on={resumeProgram} d={runtime !== 'paused' && !paused} />
-        <B id="prog-stop" t="Stop" i={<Square size={12} />} on={stopProgram} d={!live && runtime !== 'error'} />
-        <B id="prog-step-into" t="Step Into" i={<ArrowDownToLine size={12} />} on={() => stepProgram('into')} d={live && runtime !== 'paused'} />
-        <B id="prog-step-over" t="Step Over" i={<StepForward size={12} />} on={() => stepProgram('over')} d={live && runtime !== 'paused'} />
-        <B id="prog-reset" t="Reset" i={<RotateCcw size={12} />} on={resetProgram} />
+        <B id="prog-stop" t="Stop" i={<Square size={12} />} on={stopProgram} d={!live && runtime !== 'error'} /></>}
+        <B id="prog-step-into" t="Step Into" i={<ArrowDownToLine size={12} />} on={() => stepProgram('into')} d={multi || (live && runtime !== 'paused')} />
+        <B id="prog-step-over" t="Step Over" i={<StepForward size={12} />} on={() => stepProgram('over')} d={multi || (live && runtime !== 'paused')} />
+        <B id="prog-reset" t="Reset" i={<RotateCcw size={12} />} on={multi ? resetAllControllers : resetProgram} />
         <select className="inp !w-20" data-testid="prog-speed" title="Tốc độ mô phỏng" value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>{[0.25, 0.5, 1, 2, 5, 10].map((v) => <option key={v} value={v}>{v}×</option>)}</select>
         <B id="prog-validate" t="Kiểm tra chương trình" i={<CheckCircle2 size={12} />} on={validate} />
         <B id="prog-ir" t="Xem Program IR" i={<FileJson size={12} />} on={() => setIrOpen(compileAll().program)} />
-        <span data-testid="prog-state" className="ml-auto lbl"><Bug size={11} className="inline" /> {runtime}{err ? ` — ${err}` : ''}</span>
+        <span data-testid="prog-state" className="ml-auto lbl"><Bug size={11} className="inline" /> {multi ? (ctl?.state ?? 'idle') : runtime}{(multi ? ctl?.error : err) ? ` — ${multi ? ctl?.error : err}` : ''}</span>
       </div>
       <div ref={host} className="flex-1 min-h-0" data-testid="blockly-host" />
       <div className="border-t border-line max-h-28 overflow-auto p-1" data-testid="diagnostics">

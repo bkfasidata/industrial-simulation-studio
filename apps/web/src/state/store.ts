@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { CommandManager, newId, logger, quat, type Command, type Quat, type Vec3 } from '@iss/core';
-import { emptyProject, CURRENT_SCHEMA_VERSION, type AssetRef, type Project, type ProgramRecord, type SceneObjectData, type TeachingPoint } from '@iss/project-manager';
+import { emptyProject, CURRENT_SCHEMA_VERSION, type AssetRef, type ControllerData, type PackageRecord, type Project, type ProgramRecord, type SceneObjectData, type TeachingPoint } from '@iss/project-manager';
 import type { SetDiagnostic } from '@iss/simulation-engine';
 import type { DeviceDefinition } from '@iss/device-engine';
 
@@ -12,6 +12,8 @@ export interface SceneState {
   selection: string[];
   assets: AssetRef[];
   deviceDefs: DeviceDefinition[];
+  /** Device packages used by this project (data only; bytes live in the package store) and the virtual controllers of their robots. */
+  packages: PackageRecord[]; controllers: ControllerData[]; activeControllerId: string | null;
   points: TeachingPoint[];
   programs: ProgramRecord[]; activeProgramId: string;
   connections: { from: string; to: string }[]; signalNames: Record<string, string>;
@@ -21,18 +23,18 @@ export interface SceneState {
   camera: Project['camera'];
   tool: Tool; space: 'world' | 'local';
   snapOn: boolean; gridSnap: number; rotSnap: number;
-  wireframe: boolean; showBBox: boolean; showLabels: boolean;
+  wireframe: boolean; showBBox: boolean; showLabels: boolean; showGrid: boolean; showFloor: boolean;
   dark: boolean; dirty: boolean; rev: number;
   highlightBlock: string | null;
   workspace: 'project' | 'design' | 'program' | 'simulate' | 'analyze' | 'library' | 'settings';
   dialogReq: string | null;
 }
 const initial = (): SceneState => ({
-  meta: emptyProject(newId('proj'), 'Dự án mới').meta, objects: {}, order: [], selection: [], assets: [], deviceDefs: [], points: [],
+  meta: emptyProject(newId('proj'), 'Dự án mới').meta, objects: {}, order: [], selection: [], assets: [], deviceDefs: [], packages: [], controllers: [], activeControllerId: null, points: [],
   programs: [{ id: 'prog_main', name: 'Main', main: true, workspace: undefined, breakpoints: [] }], activeProgramId: 'prog_main', connections: [], signalNames: {}, activeBlocks: [], diagnostics: [], focusBlock: null, settings: { simMode: 'kinematic', collisionMode: 'disabled', robotLimitProfile: 'urdf-export' }, layers: { trajectory: true, workspace: false, colliders: false, frames: false, zones: true },
   camera: { position: [900, -900, 700], target: [0, 0, 100], orthographic: false },
-  tool: 'select', space: 'world', snapOn: false, gridSnap: 10, rotSnap: 15, wireframe: false, showBBox: false, showLabels: false,
-  dark: true, dirty: false, rev: 0, highlightBlock: null, workspace: 'design', dialogReq: null,
+  tool: 'select', space: 'world', snapOn: false, gridSnap: 10, rotSnap: 15, wireframe: false, showBBox: false, showLabels: false, showGrid: true, showFloor: true,
+  dark: false, dirty: false, rev: 0, highlightBlock: null, workspace: 'design', dialogReq: null,
 });
 export const useStore = create<SceneState>(() => initial());
 const set = useStore.setState, get = useStore.getState;
@@ -154,11 +156,15 @@ export const actions = {
   setUi(p: Partial<SceneState>) { set(p); },
   // ----- programs (Blockly owns its own undo/redo; these are project-level operations) -----
   setWorkspace(id: string, ws: unknown) { set((s) => ({ programs: s.programs.map((p) => (p.id === id ? { ...p, workspace: ws } : p)), dirty: true, rev: s.rev + 1 })); },
-  addProgram(name: string, main = false, workspace?: unknown): string { const id = newId('prog'); set((s) => ({ programs: [...(main ? s.programs.map((p) => ({ ...p, main: false })) : s.programs), { id, name, main, workspace, breakpoints: [] }], activeProgramId: id, dirty: true, rev: s.rev + 1 })); return id; },
+  addProgram(name: string, main = false, workspace?: unknown, controllerId?: string): string { const id = newId('prog'); const cid = controllerId ?? get().activeControllerId ?? undefined; set((s) => ({ programs: [...(main ? s.programs.map((p) => (p.controllerId === cid ? { ...p, main: false } : p)) : s.programs), { id, name, main, workspace, breakpoints: [], ...(cid ? { controllerId: cid } : {}) }], activeProgramId: id, dirty: true, rev: s.rev + 1 })); return id; },
   renameProgram(id: string, name: string) { set((s) => ({ programs: s.programs.map((p) => (p.id === id ? { ...p, name } : p)), dirty: true, rev: s.rev + 1 })); },
   duplicateProgram(id: string): string | null { const p = get().programs.find((x) => x.id === id); if (!p) return null; return actions.addProgram(p.name + ' (bản sao)', false, JSON.parse(JSON.stringify(p.workspace ?? null))); },
   deleteProgram(id: string) { const s = get(); if (s.programs.length <= 1) return; const rest = s.programs.filter((p) => p.id !== id); if (!rest.some((p) => p.main)) rest[0] = { ...rest[0]!, main: true }; set({ programs: rest, activeProgramId: s.activeProgramId === id ? rest[0]!.id : s.activeProgramId, dirty: true, rev: s.rev + 1 }); },
-  setMainProgram(id: string) { set((s) => ({ programs: s.programs.map((p) => ({ ...p, main: p.id === id })), dirty: true, rev: s.rev + 1 })); },
+  setMainProgram(id: string) { set((s) => { const c = s.programs.find((p) => p.id === id)?.controllerId; return { programs: s.programs.map((p) => (p.controllerId === c ? { ...p, main: p.id === id } : p)), dirty: true, rev: s.rev + 1 }; }); },
+  /** Switch the controller whose programs are edited and run: its own Blockly workspace is restored. */
+  setActiveController(id: string | null) { const s = get(); const mine = s.programs.filter((p) => p.controllerId === id); const next = mine.find((p) => p.main) ?? mine[0]; set({ activeControllerId: id, ...(next ? { activeProgramId: next.id } : {}) }); },
+  addPackageRecord(r: PackageRecord) { set((s) => ({ packages: [...s.packages.filter((x) => x.key !== r.key), r], dirty: true, rev: s.rev + 1 })); },
+  addController(c: ControllerData, program?: ProgramRecord) { set((s) => ({ controllers: [...s.controllers, c], programs: program ? [...s.programs, program] : s.programs, activeControllerId: s.activeControllerId ?? c.id, dirty: true, rev: s.rev + 1 })); },
   setActiveProgram(id: string) { set({ activeProgramId: id }); },
   setBreakpoints(id: string, bps: string[]) { set((s) => ({ programs: s.programs.map((p) => (p.id === id ? { ...p, breakpoints: bps } : p)), dirty: true })); },
   setConnections(list: { from: string; to: string }[]) { set((s) => ({ connections: list, dirty: true, rev: s.rev + 1 })); },
@@ -169,7 +175,7 @@ export const actions = {
   setCamera(c: Project['camera']) { set({ camera: c }); },
   replaceAll(p: Project) {
     cmds.clear();
-    set({ ...initial(), dark: get().dark, meta: p.meta, objects: Object.fromEntries(p.objects.map((o) => [o.id, o])), order: p.objects.map((o) => o.id), assets: p.assets, deviceDefs: p.deviceDefinitions, points: p.teachingPoints, camera: p.camera, programs: p.programs.length ? p.programs : initial().programs, activeProgramId: (p.programs.find((x) => x.main) ?? p.programs[0] ?? initial().programs[0]!).id, connections: p.ioConfig.connections, signalNames: p.ioConfig.signalNames, settings: p.settings, dirty: false });
+    set({ ...initial(), dark: get().dark, meta: p.meta, objects: Object.fromEntries(p.objects.map((o) => [o.id, o])), order: p.objects.map((o) => o.id), assets: p.assets, deviceDefs: p.deviceDefinitions, packages: p.packages, controllers: p.controllers, activeControllerId: p.controllers[0]?.id ?? null, points: p.teachingPoints, camera: p.camera, programs: p.programs.length ? p.programs : initial().programs, activeProgramId: ((p.controllers[0] && p.programs.find((x) => x.controllerId === p.controllers[0]!.id && x.main)) || p.programs.find((x) => x.main) || p.programs[0] || initial().programs[0]!).id, connections: p.ioConfig.connections, signalNames: p.ioConfig.signalNames, settings: p.settings, dirty: false });
   },
   newProject(name = 'Dự án mới') { cmds.clear(); set({ ...initial(), dark: get().dark, meta: emptyProject(newId('proj'), name).meta }); },
 };
@@ -178,7 +184,7 @@ export function snapshotProject(): Project {
   const s = get();
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION, meta: { ...s.meta, updatedAt: new Date().toISOString() },
-    objects: s.order.map((i) => s.objects[i]!).filter(Boolean), assets: s.assets, deviceDefinitions: s.deviceDefs, frames: [],
+    objects: s.order.map((i) => s.objects[i]!).filter(Boolean), assets: s.assets, deviceDefinitions: s.deviceDefs, packages: s.packages, controllers: s.controllers, frames: [],
     teachingPoints: s.points, camera: s.camera, programs: s.programs, ioConfig: { connections: s.connections, signalNames: s.signalNames }, settings: s.settings, simulation: { initialJoints: {} },
   };
 }
