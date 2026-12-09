@@ -79,7 +79,7 @@ export function Viewport() {
         <color attach="background" args={[dark ? '#12161c' : '#f2f3f5']} />
         {ortho ? <OrthographicCamera makeDefault position={startPos.current} zoom={1.2} near={-50000} far={50000} up={[0, 0, 1]} /> : <PerspectiveCamera makeDefault position={startPos.current} fov={45} near={5} far={100000} up={[0, 0, 1]} />}
         <OrbitControls makeDefault target={cam.target} enableDamping={false} maxDistance={20000} />
-        <ambientLight intensity={0.7} /><directionalLight position={[800, -600, 1200]} intensity={1.4} castShadow shadow-mapSize={[2048, 2048]} shadow-camera-left={-2000} shadow-camera-right={2000} shadow-camera-top={2000} shadow-camera-bottom={-2000} shadow-camera-near={10} shadow-camera-far={6000} shadow-bias={-0.0005} /><directionalLight position={[-800, 600, 400]} intensity={0.5} />
+        <ambientLight intensity={0.7} /><directionalLight position={[800, -600, 1200]} intensity={1.4} castShadow shadow-mapSize={[1024, 1024]} shadow-camera-left={-2000} shadow-camera-right={2000} shadow-camera-top={2000} shadow-camera-bottom={-2000} shadow-camera-near={10} shadow-camera-far={6000} shadow-bias={-0.0005} /><directionalLight position={[-800, 600, 400]} intensity={0.5} />
         {showFloor && <mesh position={[0, 0, -0.5]} receiveShadow><planeGeometry args={[8000, 8000]} /><meshStandardMaterial color={dark ? '#1b212a' : '#f4f5f7'} roughness={1} /></mesh>}
         {showGrid && <Grid rotation={[Math.PI / 2, 0, 0]} args={[10, 10]} cellSize={50} sectionSize={250} cellColor={dark ? '#2b3340' : '#c3cad4'} sectionColor={dark ? '#46546a' : '#8d99ab'} fadeDistance={5000} infiniteGrid />}
         <PreviewLine />

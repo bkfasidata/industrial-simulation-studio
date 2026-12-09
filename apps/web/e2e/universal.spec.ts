@@ -91,18 +91,21 @@ test.describe('Universal Device Engine (real packages)', () => {
     test.setTimeout(240_000); const errs = errorsOf(page); await openDemo(page);
     for (const [id, joints, axes] of [['demo_mg400', 4, 4], ['demo_cr3', 6, 6]] as const) {
       await select(page, id); await page.getByTestId('nav-simulate').click(); await tab(page, 'Điều khiển robot');
-      await expect(page.getByTestId('pkg-robot-panel')).toBeVisible(); await expect(page.locator('[data-testid^="pjog-"]')).toHaveCount(joints);
+      await expect(page.getByTestId('pkg-robot-panel')).toBeVisible();
+      // the CR3 home pose has joint 5 = 0 (wrist singularity): start the Cartesian tests from a regular posture (the demo's own P1)
+      if (id === 'demo_cr3') await page.evaluate((i) => (window as any).__iss.robots.get(i).mc.setJoints([0, 20, 110, 0, 50, 0]), id); await expect(page.locator('[data-testid^="pjog-"]')).toHaveCount(joints);
       const before = await page.evaluate((i) => [...(window as any).__iss.robots.get(i).mc.joints] as number[], id);
       await page.getByTestId('pj1-plus').click(); await page.getByTestId('pj1-plus').click(); await page.waitForTimeout(200);
       const after = await page.evaluate((i) => [...(window as any).__iss.robots.get(i).mc.joints] as number[], id); expect(after[0]! - before[0]!).toBeCloseTo(10, 6); // 2 clicks × step 5°
       const t0 = await tcp(page, id); await page.getByTestId('pcart-Z-minus').click(); const t1 = await tcp(page, id); expect(t1[2]! - t0[2]!).toBeCloseTo(-5, 2); expect(Math.hypot(t1[0]! - t0[0]!, t1[1]! - t0[1]!)).toBeLessThan(0.01);
       // MoveL to a point 40 mm away: straight line, arrives within 0.5 mm
-      await page.getByTestId('pspeed').fill('10'); await page.waitForTimeout(100); const start = await tcp(page, id); const goal = start.map((v, i) => (i === 0 ? v + 40 : i === 1 ? v - 30 : i === 2 ? v - 20 : v));
+      const start = await tcp(page, id); const goal = start.map((v, i) => (i === 0 ? v + 40 : i === 1 ? v - 30 : i === 2 ? v - 20 : v));
       for (let i = 0; i < axes; i++) await page.getByTestId('ptarget-' + i).fill(String(goal[i]));
-      await page.evaluate((i) => { const r = (window as any).__iss.robots.get(i); (window as any).__samples = []; (window as any).__sampler = setInterval(() => (window as any).__samples.push([...r.mc.tcp]), 4); }, id);
-      await page.getByTestId('pgoto-movel').click(); await page.waitForTimeout(150); console.log(id, 'MoveL goal', goal.map((v) => v.toFixed(1)).join(','), 'msg:', await page.getByTestId('probot-msg').innerText().catch(() => '(none)')); await expect.poll(() => page.evaluate((i) => (window as any).__iss.robots.get(i).mc.busy as boolean, id), { timeout: 10_000 }).toBe(true); await idle(page, id);
-      const dev = await page.evaluate(([a, b]) => { clearInterval((window as any).__sampler); const S = (window as any).__samples as number[][]; const d = [b[0]! - a[0]!, b[1]! - a[1]!, b[2]! - a[2]!]; const L = Math.hypot(d[0]!, d[1]!, d[2]!); let m = 0;
-        for (const p of S) { const v = [p[0]! - a[0]!, p[1]! - a[1]!, p[2]! - a[2]!]; const u = (v[0]! * d[0]! + v[1]! * d[1]! + v[2]! * d[2]!) / L; m = Math.max(m, Math.hypot(v[0]! - (u * d[0]!) / L, v[1]! - (u * d[1]!) / L, v[2]! - (u * d[2]!) / L)); } return { m, n: S.length }; }, [start, goal] as [number[], number[]]);
+      await page.evaluate(() => { const S = (window as any).__iss.sim; S.recordPaths = true; S.recordEvery = 2; S.pathLog.clear(); });
+      await page.getByTestId('pgoto-movel').click();
+      await page.waitForTimeout(1500); await idle(page, id); await expect(page.getByTestId('probot-motion-error')).toHaveCount(0);
+      const dev = await page.evaluate(([a, b, rid]) => { const iss = (window as any).__iss; const o = iss.sim.workcell.worldMatrix(rid); const S = (iss.sim.pathLog.get(rid) as any[]).map((q: any) => { const p = q.pos ?? q.p ?? q; return [p[0]! - o[12], p[1]! - o[13], p[2]! - o[14]]; }); const d = [b[0]! - a[0]!, b[1]! - a[1]!, b[2]! - a[2]!]; const L = Math.hypot(d[0]!, d[1]!, d[2]!); let m = 0;
+        for (const p of S) { const v = [p[0]! - a[0]!, p[1]! - a[1]!, p[2]! - a[2]!]; const u = (v[0]! * d[0]! + v[1]! * d[1]! + v[2]! * d[2]!) / L; m = Math.max(m, Math.hypot(v[0]! - (u * d[0]!) / L, v[1]! - (u * d[1]!) / L, v[2]! - (u * d[2]!) / L)); } return { m, n: S.length }; }, [start, goal, id] as [number[], number[], string]);
       console.log(id, 'MoveL max deviation from the straight line (mm):', dev.m.toFixed(4), 'samples', dev.n); expect(dev.n).toBeGreaterThan(20); expect(dev.m).toBeLessThan(0.5);
       const end = await tcp(page, id); expect(Math.hypot(end[0]! - goal[0]!, end[1]! - goal[1]!, end[2]! - goal[2]!)).toBeLessThan(0.5);
       // MoveJ to a joint-space point, Home

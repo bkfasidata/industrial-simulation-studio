@@ -67,7 +67,7 @@ test('P3-4: STEP import produces an mm asset; save/reload keeps it', async ({ pa
   await page.getByTestId('step-import').click(); await expect(page.getByTestId('step-done')).toBeVisible({ timeout: 30_000 });
   await page.getByTestId('step-dialog-close').click();
   await expect(page.getByTestId('asset-row').first()).toBeVisible();
-  await page.waitForTimeout(1500); await page.reload(); await expect(page.getByTestId('library')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as any).__iss.useStore.getState().dirty), { timeout: 15_000 }).toBe(false); /* autosave (3 s tick) has written the project */ await page.reload(); await expect(page.getByTestId('library')).toBeVisible();
   await expect(page.getByTestId('asset-row').first()).toBeVisible({ timeout: 15_000 });
   expect(errs).toEqual([]);
 });

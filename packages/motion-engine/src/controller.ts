@@ -30,6 +30,8 @@ export class MotionController {
   private queue: MotionCmd[] = [];
   private active: Active | null = null;
   private records = new Map<string, MotionRecord>();
+  /** Message of the last motion that stopped on an error (path invalid, IK failed mid-path); cleared when the next motion is queued. */
+  lastError: string | null = null;
   constructor(private readonly solver: RobotSolver, initial: number[], private readonly limits: MotionLimits = DEFAULT_LIMITS) {
     this.joints = [...initial];
   }
@@ -40,6 +42,7 @@ export class MotionController {
   setJoints(j: number[]): void { if (!this.busy) this.joints = [...j]; }
 
   enqueue(cmd: MotionCmd): void {
+    this.lastError = null;
     this.records.set(cmd.id, { id: cmd.id, status: 'queued', progress: 0 });
     this.queue.push(cmd);
   }
@@ -102,7 +105,7 @@ export class MotionController {
     while (this.queue.length) {
       const cmd = this.queue.shift()!;
       const err = this.validatePath(cmd);
-      if (err) { this.records.set(cmd.id, { id: cmd.id, status: 'error', progress: 0, error: err }); this.halted(cmd.id); return false; }
+      if (err) { this.lastError = err; this.records.set(cmd.id, { id: cmd.id, status: 'error', progress: 0, error: err }); this.halted(cmd.id); return false; }
       const lim = this.limits, k = Math.max(cmd.speedPercent, 1) / 100, ka = Math.max(cmd.accPercent ?? 100, 1) / 100;
       const startJ = [...this.joints], startP = this.solver.fk(startJ);
       let profile: Profile, dist: number, deltaJ: number[] = [], endP: number[] = [];
@@ -139,7 +142,7 @@ export class MotionController {
     else {
       const pose = this.lerp(a.startP, a.endP, u);
       const r = this.solver.ik(pose, this.joints);
-      if ('error' in r) { rec.status = 'error'; rec.error = r.error; this.active = null; this.halted(a.cmd.id); return; }
+      if ('error' in r) { rec.status = 'error'; rec.error = r.error; this.lastError = `Dừng giữa đường (${(u * 100).toFixed(1)}%): ${r.error}`; this.active = null; this.halted(a.cmd.id); return; }
       this.joints = r.joints;
     }
   }
