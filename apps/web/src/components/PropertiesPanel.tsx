@@ -16,6 +16,7 @@ const Row3 = ({ label, v, set, step, id }: { label: string; v: Vec3; set: (v: Ve
   <div className="mb-1"><div className="lbl">{label}</div><div className="grid grid-cols-3 gap-1">{[0, 1, 2].map((i) => <Num key={i} testid={`${id}-${'xyz'[i]}`} v={v[i]!} step={step} onChange={(n) => { const c: Vec3 = [...v]; c[i] = n; set(c); }} />)}</div></div>
 );
 
+import { AttachPanel } from './AttachPanel';
 export function PropertiesPanel() {
   const sel = useStore((s) => s.selection); const o = useStore((s) => (s.selection.length === 1 ? s.objects[s.selection[0]!] : undefined));
   const defs = useStore((s) => s.deviceDefs); useSim((s) => s.tick);
@@ -38,6 +39,7 @@ export function PropertiesPanel() {
         <Row3 id="scl" label="Tỉ lệ" v={o.scale} step={0.1} set={(scale) => { if (o.kind === 'device' && !window.confirm('Robot/thiết bị có kích thước kỹ thuật xác định. Thay đổi tỉ lệ sẽ sai lệch so với thực tế. Tiếp tục?')) return; actions.setTransform(o.id, { scale }); }} />
         <div className="flex gap-1 mt-1"><button className="btn" onClick={alignFloor}>Đưa xuống sàn</button><button className="btn" onClick={() => actions.setTransform(o.id, { position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] })}>Reset</button></div>
         {size && <div className="lbl mt-1" data-testid="bbox">Bounding box: {size.x.toFixed(1)} × {size.y.toFixed(1)} × {size.z.toFixed(1)} mm</div>}</div>
+      <AttachPanel id={o.id} />
       {o.primitive && o.kind === 'primitive' && <div className="sec"><h4>Kích thước ({o.primitive.shape})</h4>
         <div className="grid grid-cols-3 gap-1">{o.primitive.size.map((v, i) => <Num key={i} v={v} onChange={(n) => { if (n <= 0) return; const size = [...o.primitive!.size]; size[i] = n; actions.patch(o.id, { primitive: { ...o.primitive!, size } }, 'Đổi kích thước'); }} />)}</div>
         <div className="lbl mt-1">box: X,Y,Z · cylinder/cone: bán kính, cao · sphere: bán kính · plane: R,D · line: dài</div></div>}

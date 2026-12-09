@@ -7,6 +7,7 @@ import type { ActionStatus, ProgramHost, Value } from '@iss/program-runtime';
 import type { AssetRef, ControllerData, SceneObjectData, TeachingPoint } from '@iss/project-manager';
 import type { PackageSnapshot } from '@iss/device-package';
 import { PackageRobotDevice } from './packageDevices';
+import { KinematicTree } from '@iss/kinematics-engine';
 import { GripperDevice, JointDevice, RobotDevice, type ActionState, type SimContext, type SimDevice } from './devices';
 import { CollisionEngine, G, allowMg400Adjacency, type Collider, type ColliderShapeSpec, type CollisionHit, type CollisionMode } from './collision';
 import { defaultAdapters, type DeviceAdapterRegistry } from './adapters';
@@ -278,12 +279,29 @@ export class Workcell {
       signalId: (d, l) => `${d}.${l}`, log: (l, m) => w.log(l, m), emit: (t, d) => w.onEvent?.(t, d), get scales() { return w.scales; },
     };
   }
-  /** Static world matrix (translation+rotation chain; scale is ignored for device frames). */
+  private trees = new Map<string, KinematicTree>();
+  private treeOf(pkg: PackageSnapshot): KinematicTree { let t = this.trees.get(pkg.key); if (!t) { t = new KinematicTree(pkg.device); this.trees.set(pkg.key, t); } return t; }
+  /**
+   * Mechanical attachment: world = parent object · parent frame (at the parent's LIVE joint values) · offset · inverse(child frame).
+   * Frames come from the packages; the attachment itself is stored by the instance. Returns null when the parent is missing.
+   */
+  attachmentMatrix(o: SceneObjectData): Mat4 | null {
+    const a = o.attachment; if (!a) return null; const parent = this.input.objects.find((x) => x.id === a.parentId); if (!parent) return null;
+    let m = this.worldMatrix(a.parentId); const dev = this.devices.get(a.parentId); const pk = this.input.packages?.[parent.device?.definitionId ?? ''];
+    if (a.parentFrameId && pk) { const joints = dev instanceof PackageRobotDevice ? dev.mc.joints : []; m = mat4.multiply(m, this.treeOf(pk).frameWorld(joints, a.parentFrameId)); }
+    m = mat4.multiply(m, mat4.compose(a.offset.position, a.offset.rotation));
+    const ck = this.input.packages?.[o.device?.definitionId ?? '']; if (a.childFrameId && ck) m = mat4.multiply(m, mat4.invertRigid(this.treeOf(ck).frameWorld([], a.childFrameId)));
+    return m;
+  }
+  /** World matrix (translation+rotation chain; scale is ignored for device frames). An object attached to a frame follows that frame live, so it is never cached. */
   worldMatrix(id: string): Mat4 {
     const hit = this.mats.get(id); if (hit) return hit;
-    const byId = new Map(this.input.objects.map((o) => [o.id, o])); let m = mat4.identity(); let cur: SceneObjectData | undefined = byId.get(id); let guard = 0;
-    while (cur && guard++ < 64) { m = mat4.multiply(mat4.compose(cur.position, cur.rotation), m); cur = cur.parentId ? byId.get(cur.parentId) : undefined; }
-    this.mats.set(id, m); return m;
+    const byId = new Map(this.input.objects.map((o) => [o.id, o])); let m = mat4.identity(); let cur: SceneObjectData | undefined = byId.get(id); let guard = 0; let dynamic = false;
+    while (cur && guard++ < 64) {
+      if (cur.attachment) { const a = this.attachmentMatrix(cur); if (a) { m = mat4.multiply(a, m); dynamic = true; break; } }
+      m = mat4.multiply(mat4.compose(cur.position, cur.rotation), m); cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+    }
+    if (!dynamic) this.mats.set(id, m); return m;
   }
   get robots(): Map<string, RobotDevice> { return new Map([...this.devices].filter((e): e is [string, RobotDevice] => e[1] instanceof RobotDevice)); }
   /** World pose the renderer should apply to this scene object each frame, if the simulation drives it. */

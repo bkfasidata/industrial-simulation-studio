@@ -78,4 +78,127 @@ test.describe('Universal Device Engine (real packages)', () => {
     await expect.poll(async () => (await st(page, 'ctl_mg400')) + '/' + (await st(page, 'ctl_cr3')), { timeout: 120_000 }).toBe('completed/completed');
     await shot(page, '04-reopened-completed'); expect(errs).toEqual([]);
   });
+  const openDemo = async (page: Page) => {
+    await fresh(page); await importFiles(page, [FILES.mg, FILES.cr, FILES.se]); await expect(page.getByTestId('pkg-item')).toHaveCount(3, { timeout: 30_000 });
+    await page.getByTestId('open-demo').click(); await expect.poll(() => page.evaluate(() => (window as any).__iss.useStore.getState().controllers.length)).toBe(2); await page.waitForTimeout(1500);
+  };
+  const select = (page: Page, id: string) => page.evaluate((i) => (window as any).__iss.actions.select([i]), id);
+  const tab = async (page: Page, title: string) => { await page.locator('.dv-default-tab', { hasText: title }).first().click(); await page.waitForTimeout(200); };
+  const tcp = (page: Page, id: string) => page.evaluate((i) => [...(window as any).__iss.robots.get(i).mc.tcp] as number[], id);
+  const idle = (page: Page, id: string) => expect.poll(() => page.evaluate((i) => (window as any).__iss.robots.get(i).mc.busy as boolean, id), { timeout: 60_000 }).toBe(false);
+
+  test('robots: joint jog, cartesian jog, MoveJ / MoveL, unreachable error, MoveL is a straight TCP line (MG400 and CR3)', async ({ page }) => {
+    test.setTimeout(240_000); const errs = errorsOf(page); await openDemo(page);
+    for (const [id, joints, axes] of [['demo_mg400', 4, 4], ['demo_cr3', 6, 6]] as const) {
+      await select(page, id); await page.getByTestId('nav-simulate').click(); await tab(page, 'Điều khiển robot');
+      await expect(page.getByTestId('pkg-robot-panel')).toBeVisible(); await expect(page.locator('[data-testid^="pjog-"]')).toHaveCount(joints);
+      const before = await page.evaluate((i) => [...(window as any).__iss.robots.get(i).mc.joints] as number[], id);
+      await page.getByTestId('pj1-plus').click(); await page.getByTestId('pj1-plus').click(); await page.waitForTimeout(200);
+      const after = await page.evaluate((i) => [...(window as any).__iss.robots.get(i).mc.joints] as number[], id); expect(after[0]! - before[0]!).toBeCloseTo(10, 6); // 2 clicks × step 5°
+      const t0 = await tcp(page, id); await page.getByTestId('pcart-Z-minus').click(); const t1 = await tcp(page, id); expect(t1[2]! - t0[2]!).toBeCloseTo(-5, 2); expect(Math.hypot(t1[0]! - t0[0]!, t1[1]! - t0[1]!)).toBeLessThan(0.01);
+      // MoveL to a point 40 mm away: straight line, arrives within 0.5 mm
+      await page.getByTestId('pspeed').fill('10'); await page.waitForTimeout(100); const start = await tcp(page, id); const goal = start.map((v, i) => (i === 0 ? v + 40 : i === 1 ? v - 30 : i === 2 ? v - 20 : v));
+      for (let i = 0; i < axes; i++) await page.getByTestId('ptarget-' + i).fill(String(goal[i]));
+      await page.evaluate((i) => { const r = (window as any).__iss.robots.get(i); (window as any).__samples = []; (window as any).__sampler = setInterval(() => (window as any).__samples.push([...r.mc.tcp]), 4); }, id);
+      await page.getByTestId('pgoto-movel').click(); await page.waitForTimeout(150); console.log(id, 'MoveL goal', goal.map((v) => v.toFixed(1)).join(','), 'msg:', await page.getByTestId('probot-msg').innerText().catch(() => '(none)')); await expect.poll(() => page.evaluate((i) => (window as any).__iss.robots.get(i).mc.busy as boolean, id), { timeout: 10_000 }).toBe(true); await idle(page, id);
+      const dev = await page.evaluate(([a, b]) => { clearInterval((window as any).__sampler); const S = (window as any).__samples as number[][]; const d = [b[0]! - a[0]!, b[1]! - a[1]!, b[2]! - a[2]!]; const L = Math.hypot(d[0]!, d[1]!, d[2]!); let m = 0;
+        for (const p of S) { const v = [p[0]! - a[0]!, p[1]! - a[1]!, p[2]! - a[2]!]; const u = (v[0]! * d[0]! + v[1]! * d[1]! + v[2]! * d[2]!) / L; m = Math.max(m, Math.hypot(v[0]! - (u * d[0]!) / L, v[1]! - (u * d[1]!) / L, v[2]! - (u * d[2]!) / L)); } return { m, n: S.length }; }, [start, goal] as [number[], number[]]);
+      console.log(id, 'MoveL max deviation from the straight line (mm):', dev.m.toFixed(4), 'samples', dev.n); expect(dev.n).toBeGreaterThan(20); expect(dev.m).toBeLessThan(0.5);
+      const end = await tcp(page, id); expect(Math.hypot(end[0]! - goal[0]!, end[1]! - goal[1]!, end[2]! - goal[2]!)).toBeLessThan(0.5);
+      // MoveJ to a joint-space point, Home
+      await page.getByTestId('pgoto-home').click(); await idle(page, id);
+      const home = await page.evaluate((i) => (window as any).__iss.robots.get(i).homeJoints as number[], id); const now = await page.evaluate((i) => [...(window as any).__iss.robots.get(i).mc.joints] as number[], id);
+      expect(Math.max(...now.map((v, i) => Math.abs(v - home[i]!)))).toBeLessThan(1e-3);
+      // unreachable target: clear error, robot does not move
+      const keep = await tcp(page, id); await page.getByTestId('ptarget-0').fill('5000'); await page.getByTestId('pgoto-movej').click();
+      await expect(page.getByTestId('probot-msg')).toContainText(/⚠/); const unreachable = await page.getByTestId('probot-msg').innerText(); console.log(id, 'unreachable →', unreachable);
+      expect(await tcp(page, id)).toEqual(keep);
+      await shot(page, '05-robot-panel-' + id);
+    }
+    expect(errs).toEqual([]);
+  });
+
+  test('sensor: setup dialog (controller, DI, range, Light-ON / Dark-ON, zone), Test Sensor, outside the zone gives no DI', async ({ page }) => {
+    test.setTimeout(120_000); const errs = errorsOf(page); await openDemo(page);
+    const open = async () => { await page.evaluate(() => (window as any).__iss.useStore.setState({ dialogReq: 'sensor:demo_sensor' })); await expect(page.getByTestId('sensor-setup')).toBeVisible(); };
+    await open(); await expect(page.getByTestId('ss-controller')).toHaveValue('ctl_mg400'); await expect(page.getByTestId('ss-port')).toHaveValue('controller.DI1');
+    await expect(page.getByTestId('ss-detected')).toHaveText('KHÔNG'); await expect(page.getByTestId('ss-di')).toHaveText('OFF'); // work-piece outside the zone: no DI
+    await page.evaluate(() => (window as any).__iss.sim.workcell.setObjectPose('demo_part', [-440, 230, 775])); await page.waitForTimeout(300);
+    await expect(page.getByTestId('ss-detected')).toHaveText('CÓ'); await expect(page.getByTestId('ss-di')).toHaveText('ON');
+    await shot(page, '06-sensor-setup-detected');
+    // range out of the supported limit is refused
+    await page.getByTestId('ss-range').fill('999'); await page.getByTestId('ss-apply').click(); await expect(page.getByTestId('ss-error')).toContainText(/200/);
+    // Dark-ON, range 150: the same part now gives DI OFF
+    await page.getByTestId('ss-range').fill('150'); await page.getByTestId('ss-darkon').check(); await page.getByTestId('ss-apply').click(); await expect(page.getByTestId('sensor-setup')).toBeHidden();
+    const p = await page.evaluate(() => (window as any).__iss.useStore.getState().objects.demo_sensor.device.params); expect(p).toMatchObject({ rangeMm: 150, activeOn: false });
+    await page.evaluate(() => (window as any).__iss.sim.workcell.setObjectPose('demo_part', [-440, 230, 775])); await page.waitForTimeout(300); await open();
+    await expect(page.getByTestId('ss-detected')).toHaveText('CÓ'); await expect(page.getByTestId('ss-di')).toHaveText('OFF');
+    // Test Sensor: simulate "no object" then follow the scene again
+    await page.getByTestId('ss-test-off').click(); await page.waitForTimeout(250); await expect(page.getByTestId('ss-detected')).toHaveText('KHÔNG'); await expect(page.getByTestId('ss-di')).toHaveText('ON');
+    await page.getByTestId('ss-test-real').click(); await page.waitForTimeout(250); await expect(page.getByTestId('ss-detected')).toHaveText('CÓ');
+    // the detection zone follows the sensor: move it 300 mm in Y → part is no longer detected
+    await page.getByTestId('ss-apply').click(); await page.evaluate(() => { const a = (window as any).__iss.actions; a.setTransform('demo_sensor', { position: [-560, 530, 750] }); }); await page.waitForTimeout(300); await open();
+    await page.evaluate(() => (window as any).__iss.sim.workcell.setObjectPose('demo_part', [-440, 230, 775])); await page.waitForTimeout(300); await expect(page.getByTestId('ss-detected')).toHaveText('KHÔNG');
+    expect(errs).toEqual([]);
+  });
+
+  test('controllers: second MG400 has its own controller / ports / Blockly workspace; Pause / Resume / Stop touch only one controller', async ({ page }) => {
+    test.setTimeout(240_000); const errs = errorsOf(page); await openDemo(page);
+    // add a second MG400 from the library: new controller, new ports, empty program
+    await page.getByTestId('pkg-item').filter({ hasText: 'MG400' }).getByTestId('pkg-add').click();
+    await expect.poll(() => page.evaluate(() => (window as any).__iss.useStore.getState().controllers.length)).toBe(3);
+    const c3 = await page.evaluate(() => (window as any).__iss.useStore.getState().controllers[2]); await page.evaluate(() => { const s = (window as any).__iss.useStore.getState(); (window as any).__iss.actions.setTransform(s.controllers[2].robotId, { position: [-400, -250, 750] }); });
+    await page.waitForTimeout(400); expect(c3.id).not.toBe('ctl_mg400');
+    const ports = await page.evaluate((id) => [...(window as any).__iss.sim.workcell.bus.signals.keys()].filter((k: string) => k.startsWith(id + '.')), c3.id); expect(ports.length).toBeGreaterThanOrEqual(4); expect(ports.some((k: string) => k.startsWith('ctl_mg400.'))).toBe(false);
+    // Blockly: each controller keeps its own workspace; switching restores it
+    await page.getByTestId('nav-program').click(); await expect(page.getByTestId('controller-select')).toBeVisible();
+    const blocks = () => page.evaluate(() => (window as any).__blockly.getAllBlocks(false).length as number);
+    await page.getByTestId('controller-select').selectOption('ctl_mg400'); await expect.poll(blocks).toBeGreaterThan(5); const nMg = await blocks();
+    await page.getByTestId('controller-select').selectOption('ctl_cr3'); await expect.poll(blocks).toBeGreaterThan(5);
+    await page.getByTestId('controller-select').selectOption(c3.id); await expect.poll(blocks).toBe(0); // the new controller starts empty
+    // program the new controller with real blocks (same block types the toolbox offers): Start → Home → MoveJ P → Set DO1
+    const made = await page.evaluate(({ id, robotId }) => {
+      const iss = (window as any).__iss; const st = iss.useStore.getState(); const key = (iss.sim.workcell.devices.get(robotId).def.behavior.adapter) + ':robot'; void key;
+      const spec = (a: string) => iss.registry.allDevice().find((s: any) => s.kind === 'action' && s.action === a && iss.sim.workcell.devices.get(robotId) && s.key.includes('coupled-tree'));
+      const home = spec('home'), moveJ = spec('moveJ'); const pid = 'pt_b1'; const q = [...iss.robots.get(robotId).mc.joints]; q[0] += 25; q[1] += 10;
+      iss.actions.setPoints('Điểm B', [...st.points, { id: pid, name: 'PB1', deviceId: robotId, joints: q, cartesian: [...iss.robots.get(robotId).packageSolver.fk(q)], frameId: null }]);
+      const ws = { blocks: { languageVersion: 0, blocks: [{ type: 'iss_start', x: 20, y: 20, next: { block: { type: home.type, fields: { DEVICE: robotId, WAIT: true }, next: { block: { type: moveJ.type, fields: { DEVICE: robotId, WAIT: true }, inputs: { P_target: { block: { type: 'iss_point', fields: { POINT: pid } } } }, next: { block: { type: 'iss_do_set', fields: { SIGNAL: id + '.controller.DO1', VALUE: 'ON' } } } } } } } }] } };
+      const prog = st.programs.find((p: any) => p.controllerId === id); iss.actions.setWorkspace(prog.id, ws); return { home: home.type, moveJ: moveJ.type };
+    }, { id: c3.id, robotId: c3.robotId });
+    console.log('new controller program built from', made); await expect.poll(blocks).toBe(5);
+    await page.getByTestId('controller-select').selectOption('ctl_mg400'); await expect.poll(blocks).toBe(nMg); // restored
+    await page.getByTestId('controller-select').selectOption(c3.id); await expect.poll(blocks).toBe(5);
+    await shot(page, '07-second-mg400-blockly');
+    // run ONLY the new controller from its own panel
+    await page.getByTestId('nav-simulate').click(); await tab(page, 'Controller');
+    await page.locator('[data-controller="' + c3.id + '"]').getByTestId('ctl-run').click();
+    await expect.poll(() => st(page, c3.id), { timeout: 60_000 }).toBe('completed');
+    expect(await sig(page, c3.id + '.controller.DO1')).toBe(true); expect(await sig(page, 'ctl_mg400.controller.DO1')).toBe(false); expect(await st(page, 'ctl_mg400')).not.toBe('completed');
+    const moved = await page.evaluate((rid) => { const iss = (window as any).__iss; const r = iss.robots.get(rid), o = iss.robots.get('demo_mg400'); return { newMoved: r.mc.joints.some((v: number, i: number) => Math.abs(v - r.homeJoints[i]) > 1), otherAtHome: o.mc.joints.every((v: number, i: number) => Math.abs(v - o.homeJoints[i]) < 1e-6) }; }, c3.robotId);
+    expect(moved).toEqual({ newMoved: true, otherAtHome: true });
+    // reset, then the demo: Pause / Resume / Stop one controller at a time
+    await page.getByTestId('ctl-reset').click(); await page.getByTestId('ctl-feed').click(); await page.getByTestId('ctl-run-all').click();
+    await expect.poll(() => page.evaluate(() => (window as any).__iss.robots.get('demo_mg400').mc.busy as boolean), { timeout: 30_000 }).toBe(true);
+    await page.locator('[data-controller="ctl_mg400"]').getByTestId('ctl-pause').click(); await expect.poll(() => st(page, 'ctl_mg400')).toBe('paused');
+    const j1 = await page.evaluate(() => [...(window as any).__iss.robots.get('demo_mg400').mc.joints]); await page.waitForTimeout(600);
+    expect(await page.evaluate(() => [...(window as any).__iss.robots.get('demo_mg400').mc.joints])).toEqual(j1); // frozen
+    await page.locator('[data-controller="ctl_mg400"]').getByTestId('ctl-resume').click(); await expect.poll(() => st(page, 'ctl_mg400')).not.toBe('paused');
+    await page.locator('[data-controller="ctl_mg400"]').getByTestId('ctl-stop').click(); await page.waitForTimeout(400);
+    expect(['ready', 'idle', 'completed']).toContain(await st(page, 'ctl_mg400')); const j2 = await page.evaluate(() => [...(window as any).__iss.robots.get('demo_mg400').mc.joints]); await page.waitForTimeout(500);
+    expect(await page.evaluate(() => [...(window as any).__iss.robots.get('demo_mg400').mc.joints])).toEqual(j2); // stopped where it was
+    await page.getByTestId('ctl-stop-all').click(); await page.waitForTimeout(300);
+    expect(['ready', 'idle', 'completed']).toContain(await st(page, 'ctl_cr3')); await shot(page, '08-pause-stop'); expect(errs).toEqual([]);
+  });
+
+  test('attachment + smart snap: a sensor attached to the CR3 flange follows the robot; snap puts a device on the table top', async ({ page }) => {
+    test.setTimeout(120_000); const errs = errorsOf(page); await openDemo(page);
+    await select(page, 'demo_sensor'); await page.getByTestId('nav-design').click(); await tab(page, 'Thuộc tính');
+    await page.evaluate(() => (window as any).__iss.actions.setTransform('demo_sensor', { position: [-560, 230, 100] })); await page.waitForTimeout(200);
+    await page.getByTestId('snap-surface').click(); await expect(page.getByTestId('att-msg')).toContainText(/z = 750/); expect(await page.evaluate(() => (window as any).__iss.useStore.getState().objects.demo_sensor.position[2])).toBe(750);
+    await page.getByTestId('att-parent').selectOption('demo_cr3'); const flange = await page.evaluate(() => { const s = (window as any).__iss.useStore.getState(); return s.packages.find((p: any) => p.key === s.objects.demo_cr3.device.definitionId).device.kinematics.flangeFrameId as string; }); await page.getByTestId('att-pframe').selectOption(flange); await page.getByTestId('att-apply').click(); await expect(page.getByTestId('att-state')).toBeVisible();
+    const m0 = await page.evaluate(() => [...(window as any).__iss.sim.workcell.worldMatrix('demo_sensor')]); await page.evaluate(() => { const r = (window as any).__iss.robots.get('demo_cr3'); r.mc.setJoints([30, 30, 100, 0, 40, 0]); });
+    const m1 = await page.evaluate(() => [...(window as any).__iss.sim.workcell.worldMatrix('demo_sensor')]); expect(Math.hypot(m1[12]! - m0[12]!, m1[13]! - m0[13]!, m1[14]! - m0[14]!)).toBeGreaterThan(20); // followed the flange
+    await page.getByTestId('att-detach').click(); await expect.poll(() => page.evaluate(() => !(window as any).__iss.useStore.getState().objects.demo_sensor.attachment)).toBe(true); expect(errs).toEqual([]);
+  });
+
 });

@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { mat4 } from '@iss/core';
 import { importPackage, type PackageSnapshot } from '@iss/device-package';
 import { BlockRegistry } from '@iss/program-runtime';
 import { DEMO, ObjectDetectorDevice, PackageRobotDevice, Simulation, buildCompileContext, buildDemo, compileProgramSet, freeRunProgram, handshakeProgram, initRapier, robotAdapterId, type ControllerTraceRow, type DemoProject } from './index';
@@ -149,5 +150,19 @@ describe.skipIf(!have)('the two-robot acceptance workcell on the real engine', (
     const { sim, diag } = world(bad, 'warn', false); expect(diag).toEqual([]); sim.workcell.setObjectPose(DEMO.part, [...DEMO.partInZone]); sim.startAll(); sim.runUntil(() => ['error', 'completed'].includes(sim.controllers.get(DEMO.ctlMg)!.interp.state), 60, DT);
     const rt = sim.controllers.get(DEMO.ctlMg)!; expect(rt.interp.state).toBe('error'); expect(rt.interp.error?.message).toMatch(/không|ngoài|vùng|giới hạn/i); expect(rt.interp.error?.blockId).toBeTruthy();
     expect(sim.controllers.get(DEMO.ctlCr)!.interp.state).not.toBe('error'); // CR3 is not affected by the MG400's fault
+  });
+
+  it('a sensor attached to the CR3 flange frame follows the flange live (parent-child), and detects from there', () => {
+    const cr = demo.packages[demo.deviceDefs[1]!.id]!; const flange = cr.device.kinematics!.flangeFrameId;
+    const att = { ...demo, objects: demo.objects.map((o) => (o.id === DEMO.sensor ? { ...o, attachment: { parentId: DEMO.cr, parentFrameId: flange, offset: { position: [0, 0, 0] as [number, number, number], rotation: [0, 0, 0, 1] as [number, number, number, number] } } } : o)) };
+    const { sim } = world(att, 'disabled'); const r = robotOf(sim, DEMO.cr); const tree = r.packageSolver.tree; const base = sim.workcell.worldMatrix(DEMO.cr);
+    const want = (q: number[]) => mat4.multiply(base, tree.frameWorld(q, flange));
+    const near = (a: number[], b: number[]) => Math.max(...a.map((v, i) => Math.abs(v - b[i]!))) < 1e-6;
+    expect(near(sim.workcell.worldMatrix(DEMO.sensor), want(r.mc.joints))).toBe(true);
+    const q2 = [20, 30, 100, 10, 40, 15]; r.mc.setJoints(q2); expect(near(sim.workcell.worldMatrix(DEMO.sensor), want(q2))).toBe(true); // moved with the robot
+    expect(near(sim.workcell.worldMatrix(DEMO.sensor), want(r.homeJoints))).toBe(false);
+    // a missing parent falls back to the object's own pose (no crash)
+    const orphan = { ...demo, objects: demo.objects.map((o) => (o.id === DEMO.sensor ? { ...o, attachment: { parentId: 'nope', offset: { position: [0, 0, 0] as [number, number, number], rotation: [0, 0, 0, 1] as [number, number, number, number] } } } : o)) };
+    expect(near(world(orphan, 'disabled').sim.workcell.worldMatrix(DEMO.sensor), mat4.compose(demo.objects.find((o) => o.id === DEMO.sensor)!.position, [0, 0, 0, 1]))).toBe(true);
   });
 });

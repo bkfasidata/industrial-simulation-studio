@@ -13,6 +13,8 @@ import { DeviceView } from './DeviceView';
 import { ErrorBoundary } from './ErrorBoundary';
 import { objRefs } from './viewApi';
 import { useMeasure } from './measure';
+import { Matrix4, Quaternion as Quat3, Vector3 as Vec3 } from 'three';
+const _mat = new Matrix4(), _scl = new Vec3(); void Quat3;
 
 export function AssetModel({ assetId }: { assetId: string }) {
   const asset = useStore((s) => s.assets.find((a) => a.id === assetId));
@@ -61,7 +63,10 @@ export function ObjectNode({ id }: { id: string }) {
   const [grp, setGrp] = useState<Group | null>(null); const hot = useSim((s) => s.colliding.includes(id)); const zones = useStore((s) => s.layers.zones);
   useEffect(() => { if (grp) { objRefs.set(id, grp); grp.userData.id = id; } return () => { objRefs.delete(id); }; }, [grp, id]);
   // objects driven by the simulation (products, a gripper mounted on a robot) follow the engine, not the stored transform
-  useFrame(() => { if (!grp || !useStore.getState().objects[id]) return; const d = sim.workcell.driven(id); if (d) { grp.position.set(d.pos[0], d.pos[1], d.pos[2]); grp.rotation.set(0, 0, d.yaw); } });
+  useFrame(() => {
+    const so = useStore.getState().objects[id]; if (!grp || !so) return;
+    if (so.attachment && so.parentId === null) { const m = sim.workcell.worldMatrix(id); _mat.fromArray(m).decompose(grp.position, grp.quaternion, _scl); return; } // follows its parent frame live
+    const d = sim.workcell.driven(id); if (d) { grp.position.set(d.pos[0], d.pos[1], d.pos[2]); grp.rotation.set(0, 0, d.yaw); } });
   if (!o) return null;
   const onClick = (e: ThreeEvent<MouseEvent>) => {
     const tool = useStore.getState().tool;

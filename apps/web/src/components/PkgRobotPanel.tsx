@@ -39,7 +39,7 @@ export function PkgRobotPanel({ id, r }: { id: string; r: PackageRobotDevice }) 
     return v;
   };
   const cartJog = (axis: number, sign: 1 | -1) => {
-    if (busy || live) return setMsg('Robot đang chuyển động hoặc chương trình đang chạy'); const p = [...tcp]; const d = step * sign;
+    if (busy || live) return setMsg('Robot đang chuyển động hoặc chương trình đang chạy'); const p = solver.fk(r.mc.joints); const d = step * sign;
     if (axis < 3) { const v: [number, number, number] = [0, 0, 0]; v[axis] = d; const b = toBase(v); p[0]! += b[0]; p[1]! += b[1]; p[2]! += b[2]; } else p[axis] = p[axis]! + d;
     const res = solver.ik(p, r.mc.joints); if ('error' in res) return setMsg('⚠ Không tới được: ' + res.error); r.mc.setJoints(res.joints); setMsg(res.nearSingular ? '⚠ Gần điểm kỳ dị' : '');
   };
