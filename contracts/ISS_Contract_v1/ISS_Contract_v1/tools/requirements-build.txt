@@ -1,0 +1,3 @@
+-r requirements.txt
+trimesh>=4,<5
+cadquery>=2.4,<3

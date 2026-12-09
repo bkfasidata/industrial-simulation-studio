@@ -1,0 +1,1236 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "manifest": {
+      "$ref": "#/$defs/manifest"
+    },
+    "device": {
+      "$ref": "#/$defs/device"
+    },
+    "validation": {
+      "$ref": "#/$defs/validation"
+    },
+    "sources": {
+      "$ref": "#/$defs/sources"
+    }
+  },
+  "required": [
+    "manifest",
+    "device",
+    "validation",
+    "sources"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "pose": {
+      "type": "object",
+      "properties": {
+        "positionMm": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "rotationXYZW": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      },
+      "required": [
+        "positionMm",
+        "rotationXYZW"
+      ],
+      "additionalProperties": false
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "min",
+        "max"
+      ],
+      "additionalProperties": false
+    },
+    "mesh": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "pattern": "^models/[A-Za-z0-9_.-]+\\.glb$"
+        },
+        "localPose": {
+          "$ref": "#/$defs/pose"
+        }
+      },
+      "required": [
+        "path",
+        "localPose"
+      ],
+      "additionalProperties": false
+    },
+    "frame": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "partId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "role": {
+          "enum": [
+            "base-mount",
+            "support-surface",
+            "flange-mount",
+            "tool-mount",
+            "tcp",
+            "moving-end",
+            "fixture-mount",
+            "detection-origin",
+            "transport-origin"
+          ]
+        },
+        "interfaceId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "pose": {
+          "$ref": "#/$defs/pose"
+        }
+      },
+      "required": [
+        "id",
+        "partId",
+        "role",
+        "interfaceId",
+        "pose"
+      ],
+      "additionalProperties": false
+    },
+    "part": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "mesh": {
+          "$ref": "#/$defs/mesh"
+        }
+      },
+      "required": [
+        "id",
+        "mesh"
+      ],
+      "additionalProperties": false
+    },
+    "joint": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "parent": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "child": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "type": {
+          "enum": [
+            "fixed",
+            "revolute",
+            "continuous",
+            "prismatic"
+          ]
+        },
+        "origin": {
+          "$ref": "#/$defs/pose"
+        },
+        "axis": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "direction": {
+          "enum": [
+            -1,
+            1
+          ]
+        },
+        "offset": {
+          "type": "number"
+        },
+        "limits": {
+          "$ref": "#/$defs/limits"
+        },
+        "home": {
+          "type": "number"
+        },
+        "mimic": {
+          "type": "object",
+          "properties": {
+            "jointId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "multiplier": {
+              "type": "number"
+            },
+            "offset": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "jointId",
+            "multiplier",
+            "offset"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "parent",
+        "child",
+        "type",
+        "origin",
+        "axis",
+        "direction",
+        "offset",
+        "home"
+      ],
+      "additionalProperties": false
+    },
+    "port": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scope": {
+          "enum": [
+            "controller",
+            "tool"
+          ]
+        },
+        "direction": {
+          "enum": [
+            "input",
+            "output"
+          ]
+        },
+        "signal": {
+          "const": "digital"
+        },
+        "default": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "scope",
+        "direction",
+        "signal",
+        "default"
+      ],
+      "additionalProperties": false
+    },
+    "controller": {
+      "type": "object",
+      "properties": {
+        "profileId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "placement": {
+          "enum": [
+            "integrated",
+            "external"
+          ]
+        },
+        "ports": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/port"
+          },
+          "minItems": 1
+        },
+        "externalModel": {
+          "$ref": "#/$defs/mesh"
+        },
+        "spawnOffsetMm": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "profileId",
+        "placement",
+        "ports"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "placement": {
+                "const": "external"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "externalModel",
+              "spawnOffsetMm"
+            ]
+          }
+        }
+      ]
+    },
+    "kinematics": {
+      "type": "object",
+      "properties": {
+        "solverId": {
+          "enum": [
+            "serial-chain-v1",
+            "scara-v1"
+          ]
+        },
+        "taskSpace": {
+          "enum": [
+            "pose6",
+            "position-yaw"
+          ]
+        },
+        "jointOrder": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "minItems": 1
+        },
+        "flangeFrameId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "yawReferenceXYZW": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      },
+      "required": [
+        "solverId",
+        "taskSpace",
+        "jointOrder",
+        "flangeFrameId"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "taskSpace": {
+                "const": "position-yaw"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "yawReferenceXYZW"
+            ]
+          }
+        }
+      ]
+    },
+    "setup": {
+      "type": "object",
+      "properties": {
+        "profileId": {
+          "enum": [
+            "robot-v1",
+            "tool-static-v1",
+            "tool-one-do-v1",
+            "actuator-one-do-v1",
+            "sensor-one-di-v1",
+            "transport-independent-v1"
+          ]
+        }
+      },
+      "required": [
+        "profileId"
+      ],
+      "additionalProperties": false
+    },
+    "behavior": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "const": "static-v1"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "const": "vacuum-v1"
+            },
+            "contactFrameIds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]+$"
+              },
+              "minItems": 1
+            },
+            "captureDistanceMm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "maxNormalAngleDeg": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 180
+            },
+            "activeOn": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "contactFrameIds",
+            "captureDistanceMm",
+            "maxNormalAngleDeg",
+            "activeOn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "const": "parallel-gripper-v1"
+            },
+            "jointIds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]+$"
+              },
+              "minItems": 2
+            },
+            "openValuesMm": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2
+            },
+            "closedValuesMm": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2
+            },
+            "captureZoneMm": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "captureFrameId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "speedMmPerSec": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "activeOn": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "jointIds",
+            "openValuesMm",
+            "closedValuesMm",
+            "captureZoneMm",
+            "captureFrameId",
+            "speedMmPerSec",
+            "activeOn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "const": "linear-binary-v1"
+            },
+            "jointId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "offPosition": {
+              "type": "number"
+            },
+            "onPosition": {
+              "type": "number"
+            },
+            "speed": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "activeOn": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "jointId",
+            "offPosition",
+            "onPosition",
+            "speed",
+            "activeOn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "const": "rotary-binary-v1"
+            },
+            "jointId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "offPosition": {
+              "type": "number"
+            },
+            "onPosition": {
+              "type": "number"
+            },
+            "speed": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "activeOn": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "jointId",
+            "offPosition",
+            "onPosition",
+            "speed",
+            "activeOn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "const": "object-detector-v1"
+            },
+            "frameId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "zoneSizeMm": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "activeOn": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "frameId",
+            "zoneSizeMm",
+            "activeOn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "const": "linear-transport-v1"
+            },
+            "frameId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "lengthMm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "widthMm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "heightToleranceMm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "speedMmPerSec": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "endBehavior": {
+              "const": "stop-at-end"
+            }
+          },
+          "required": [
+            "id",
+            "frameId",
+            "lengthMm",
+            "widthMm",
+            "heightToleranceMm",
+            "speedMmPerSec",
+            "endBehavior"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "device": {
+      "type": "object",
+      "properties": {
+        "rootPartId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/part"
+          },
+          "minItems": 1
+        },
+        "joints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/joint"
+          }
+        },
+        "frames": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/frame"
+          },
+          "minItems": 1
+        },
+        "kinematics": {
+          "$ref": "#/$defs/kinematics"
+        },
+        "controller": {
+          "$ref": "#/$defs/controller"
+        },
+        "behavior": {
+          "$ref": "#/$defs/behavior"
+        },
+        "setup": {
+          "$ref": "#/$defs/setup"
+        }
+      },
+      "required": [
+        "rootPartId",
+        "parts",
+        "joints",
+        "frames",
+        "setup"
+      ],
+      "additionalProperties": false
+    },
+    "manifest": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": "1.0.0"
+        },
+        "packageId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "packageVersion": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "kind": {
+          "enum": [
+            "robot",
+            "tool",
+            "actuator",
+            "sensor",
+            "transport"
+          ]
+        },
+        "manufacturer": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fixture": {
+          "type": "boolean"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "requiredCapabilities": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "robot.serial-chain-v1",
+              "robot.scara-v1",
+              "controller.integrated-v1",
+              "controller.external-v1",
+              "tool.static-v1",
+              "tool.vacuum-v1",
+              "tool.parallel-gripper-v1",
+              "actuator.linear-binary-v1",
+              "actuator.rotary-binary-v1",
+              "sensor.object-detector-v1",
+              "transport.linear-v1",
+              "mechanical.attach-v1",
+              "io.digital-v1"
+            ]
+          },
+          "minItems": 1
+        },
+        "files": {
+          "type": "object",
+          "minProperties": 3,
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "packageId",
+        "packageVersion",
+        "kind",
+        "manufacturer",
+        "model",
+        "fixture",
+        "description",
+        "requiredCapabilities",
+        "files"
+      ],
+      "additionalProperties": false
+    },
+    "validation": {
+      "type": "object",
+      "properties": {
+        "positionToleranceMm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "orientationToleranceDeg": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "fk": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]+$"
+              },
+              "joints": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 1
+              },
+              "expectedFlange": {
+                "$ref": "#/$defs/pose"
+              }
+            },
+            "required": [
+              "id",
+              "joints",
+              "expectedFlange"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "ik": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]+$"
+              },
+              "seed": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 1
+              },
+              "targetFlange": {
+                "$ref": "#/$defs/pose"
+              },
+              "expected": {
+                "enum": [
+                  "reachable",
+                  "unreachable"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "seed",
+              "targetFlange",
+              "expected"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "behaviorCases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]+$"
+              },
+              "initial": {
+                "type": "object"
+              },
+              "event": {
+                "type": "object"
+              },
+              "expected": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "id",
+              "initial",
+              "event",
+              "expected"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "positionToleranceMm",
+        "orientationToleranceDeg",
+        "fk",
+        "ik",
+        "behaviorCases"
+      ],
+      "additionalProperties": false
+    },
+    "sources": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "synthetic-fixture",
+            "manufacturer-reference",
+            "independently-measured"
+          ]
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1
+        },
+        "license": {
+          "type": "string",
+          "minLength": 1
+        },
+        "references": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "status",
+        "note",
+        "license",
+        "references"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "manifest": {
+            "properties": {
+              "kind": {
+                "const": "robot"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "device": {
+            "required": [
+              "kinematics",
+              "controller"
+            ],
+            "not": {
+              "required": [
+                "behavior"
+              ]
+            },
+            "properties": {
+              "setup": {
+                "properties": {
+                  "profileId": {
+                    "const": "robot-v1"
+                  }
+                }
+              }
+            }
+          },
+          "validation": {
+            "properties": {
+              "fk": {
+                "minItems": 3
+              },
+              "ik": {
+                "minItems": 2
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "manifest": {
+            "properties": {
+              "kind": {
+                "const": "tool"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "device": {
+            "required": [
+              "behavior"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "kinematics"
+                  ]
+                },
+                {
+                  "required": [
+                    "controller"
+                  ]
+                }
+              ]
+            },
+            "properties": {
+              "behavior": {
+                "properties": {
+                  "id": {
+                    "enum": [
+                      "static-v1",
+                      "vacuum-v1",
+                      "parallel-gripper-v1"
+                    ]
+                  }
+                }
+              },
+              "setup": {
+                "properties": {
+                  "profileId": {
+                    "enum": [
+                      "tool-static-v1",
+                      "tool-one-do-v1"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "validation": {
+            "properties": {
+              "behaviorCases": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "manifest": {
+            "properties": {
+              "kind": {
+                "const": "actuator"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "device": {
+            "required": [
+              "behavior"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "kinematics"
+                  ]
+                },
+                {
+                  "required": [
+                    "controller"
+                  ]
+                }
+              ]
+            },
+            "properties": {
+              "behavior": {
+                "properties": {
+                  "id": {
+                    "enum": [
+                      "linear-binary-v1",
+                      "rotary-binary-v1"
+                    ]
+                  }
+                }
+              },
+              "setup": {
+                "properties": {
+                  "profileId": {
+                    "enum": [
+                      "actuator-one-do-v1"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "validation": {
+            "properties": {
+              "behaviorCases": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "manifest": {
+            "properties": {
+              "kind": {
+                "const": "sensor"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "device": {
+            "required": [
+              "behavior"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "kinematics"
+                  ]
+                },
+                {
+                  "required": [
+                    "controller"
+                  ]
+                }
+              ]
+            },
+            "properties": {
+              "behavior": {
+                "properties": {
+                  "id": {
+                    "enum": [
+                      "object-detector-v1"
+                    ]
+                  }
+                }
+              },
+              "setup": {
+                "properties": {
+                  "profileId": {
+                    "enum": [
+                      "sensor-one-di-v1"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "validation": {
+            "properties": {
+              "behaviorCases": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "manifest": {
+            "properties": {
+              "kind": {
+                "const": "transport"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "device": {
+            "required": [
+              "behavior"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "kinematics"
+                  ]
+                },
+                {
+                  "required": [
+                    "controller"
+                  ]
+                }
+              ]
+            },
+            "properties": {
+              "behavior": {
+                "properties": {
+                  "id": {
+                    "enum": [
+                      "linear-transport-v1"
+                    ]
+                  }
+                }
+              },
+              "setup": {
+                "properties": {
+                  "profileId": {
+                    "enum": [
+                      "transport-independent-v1"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "validation": {
+            "properties": {
+              "behaviorCases": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

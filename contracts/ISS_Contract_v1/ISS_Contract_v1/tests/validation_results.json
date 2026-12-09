@@ -1,0 +1,244 @@
+[
+  {
+    "file": "Fixture_6R_External.issrobot",
+    "status": "PASS",
+    "kind": "robot",
+    "meshCount": 8,
+    "fkIkChecks": [
+      {
+        "id": "FK01",
+        "positionErrorMm": 7.92345362058999e-12,
+        "orientationErrorDeg": 9.663691074726013e-15,
+        "pass": true
+      },
+      {
+        "id": "FK02",
+        "positionErrorMm": 4.9629383199055476e-11,
+        "orientationErrorDeg": 5.727340458040348e-15,
+        "pass": true
+      },
+      {
+        "id": "FK03",
+        "positionErrorMm": 3.2823862950978004e-11,
+        "orientationErrorDeg": 3.1787486451557274e-14,
+        "pass": true
+      },
+      {
+        "id": "FK04",
+        "positionErrorMm": 5.440496924660161e-11,
+        "orientationErrorDeg": 3.2216520156167546e-14,
+        "pass": true
+      },
+      {
+        "id": "FK05",
+        "positionErrorMm": 4.591920842976141e-11,
+        "orientationErrorDeg": 2.098696687540966e-14,
+        "pass": true
+      },
+      {
+        "id": "FK06",
+        "positionErrorMm": 4.946410325364809e-11,
+        "orientationErrorDeg": 1.8784228481773223e-14,
+        "pass": true
+      },
+      {
+        "id": "IK01",
+        "expected": "reachable",
+        "matched": true,
+        "positionErrorMm": 1.3406493525361332e-13,
+        "orientationErrorDeg": 1.8945939576107337e-14,
+        "pass": true
+      },
+      {
+        "id": "IK02",
+        "expected": "reachable",
+        "matched": true,
+        "positionErrorMm": 1.3923737144427707e-13,
+        "orientationErrorDeg": 1.438089815955257e-14,
+        "pass": true
+      },
+      {
+        "id": "IK03",
+        "expected": "reachable",
+        "matched": true,
+        "positionErrorMm": 5.728578676879116e-14,
+        "orientationErrorDeg": 1.2166231924010656e-14,
+        "pass": true
+      },
+      {
+        "id": "IK04",
+        "expected": "reachable",
+        "matched": true,
+        "positionErrorMm": 9.246792766103233e-11,
+        "orientationErrorDeg": 4.6166056812616545e-11,
+        "pass": true
+      },
+      {
+        "id": "IK05",
+        "expected": "reachable",
+        "matched": true,
+        "positionErrorMm": 5.981744607927433e-11,
+        "orientationErrorDeg": 8.394108867521333e-13,
+        "pass": true
+      },
+      {
+        "id": "IK_UNREACHABLE",
+        "expected": "unreachable",
+        "matched": false,
+        "positionErrorMm": 1450.402419318924,
+        "orientationErrorDeg": 5.323132106991568,
+        "pass": true
+      }
+    ],
+    "behaviorCasesForStudio": 0,
+    "ikRun": true
+  },
+  {
+    "file": "Fixture_Conveyor_600mm.isstransport",
+    "status": "PASS",
+    "kind": "transport",
+    "meshCount": 1,
+    "fkIkChecks": [],
+    "behaviorCasesForStudio": 3,
+    "ikRun": false
+  },
+  {
+    "file": "Fixture_Cylinder_80mm.issactuator",
+    "status": "PASS",
+    "kind": "actuator",
+    "meshCount": 2,
+    "fkIkChecks": [],
+    "behaviorCasesForStudio": 3,
+    "ikRun": false
+  },
+  {
+    "file": "Fixture_Gripper_1DO.isstool",
+    "status": "PASS",
+    "kind": "tool",
+    "meshCount": 3,
+    "fkIkChecks": [],
+    "behaviorCasesForStudio": 2,
+    "ikRun": false
+  },
+  {
+    "file": "Fixture_Object_Sensor.isssensor",
+    "status": "PASS",
+    "kind": "sensor",
+    "meshCount": 1,
+    "fkIkChecks": [],
+    "behaviorCasesForStudio": 3,
+    "ikRun": false
+  },
+  {
+    "file": "Fixture_Rotary_90deg.issactuator",
+    "status": "PASS",
+    "kind": "actuator",
+    "meshCount": 2,
+    "fkIkChecks": [],
+    "behaviorCasesForStudio": 2,
+    "ikRun": false
+  },
+  {
+    "file": "Fixture_SCARA_Integrated.issrobot",
+    "status": "PASS",
+    "kind": "robot",
+    "meshCount": 5,
+    "fkIkChecks": [
+      {
+        "id": "FK01",
+        "positionErrorMm": 6.734566481051585e-11,
+        "orientationErrorDeg": 5.4295464646609885e-15,
+        "pass": true
+      },
+      {
+        "id": "FK02",
+        "positionErrorMm": 3.350041945819317e-11,
+        "orientationErrorDeg": 1.6104501768032033e-14,
+        "pass": true
+      },
+      {
+        "id": "FK03",
+        "positionErrorMm": 1.034226133783432e-11,
+        "orientationErrorDeg": 1.3019852545211602e-14,
+        "pass": true
+      },
+      {
+        "id": "FK04",
+        "positionErrorMm": 4.524283549379489e-11,
+        "orientationErrorDeg": 1.5902773407317582e-15,
+        "pass": true
+      },
+      {
+        "id": "FK05",
+        "positionErrorMm": 4.9306106114531185e-11,
+        "orientationErrorDeg": 1.7655625192200634e-31,
+        "pass": true
+      },
+      {
+        "id": "FK06",
+        "positionErrorMm": 0.0,
+        "orientationErrorDeg": 0.0,
+        "pass": true
+      },
+      {
+        "id": "IK01",
+        "expected": "reachable",
+        "matched": true,
+        "positionErrorMm": 2.0916524468900772e-12,
+        "orientationErrorDeg": 2.975867846019502e-14,
+        "pass": true
+      },
+      {
+        "id": "IK02",
+        "expected": "reachable",
+        "matched": true,
+        "positionErrorMm": 0.0,
+        "orientationErrorDeg": 1.1023017090400455e-14,
+        "pass": true
+      },
+      {
+        "id": "IK03",
+        "expected": "reachable",
+        "matched": true,
+        "positionErrorMm": 2.842170943040401e-14,
+        "orientationErrorDeg": 7.099159645277618e-15,
+        "pass": true
+      },
+      {
+        "id": "IK04",
+        "expected": "reachable",
+        "matched": true,
+        "positionErrorMm": 1.1641674299046795e-09,
+        "orientationErrorDeg": 1.4837489584341115e-14,
+        "pass": true
+      },
+      {
+        "id": "IK05",
+        "expected": "reachable",
+        "matched": true,
+        "positionErrorMm": 0.0003051756434617955,
+        "orientationErrorDeg": 1.4872026859747486e-15,
+        "pass": true
+      },
+      {
+        "id": "IK_UNREACHABLE",
+        "expected": "unreachable",
+        "matched": false,
+        "positionErrorMm": 1660.0002937948852,
+        "orientationErrorDeg": 0.0048465889302118665,
+        "pass": true
+      }
+    ],
+    "behaviorCasesForStudio": 0,
+    "ikRun": true
+  },
+  {
+    "file": "Fixture_Vacuum_1DO.isstool",
+    "status": "PASS",
+    "kind": "tool",
+    "meshCount": 1,
+    "fkIkChecks": [],
+    "behaviorCasesForStudio": 3,
+    "ikRun": false
+  }
+]

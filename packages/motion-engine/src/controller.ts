@@ -7,6 +7,10 @@ export interface RobotSolver {
   /** Return joints nearest to `ref`, or an error string. Must never silently clamp. */
   ik(pose: number[], ref: number[]): { joints: number[] } | { error: string };
   checkLimits(joints: number[]): string | null;
+  /** Optional: pose at fraction u of the straight Cartesian path a→b (default: component-wise lerp). Needed for orientation (slerp, yaw wrap). */
+  interpolate?(a: number[], b: number[], u: number): number[];
+  /** Optional: Cartesian length (mm) and rotation (deg) between two poses (default: XYZ distance and |ΔR|). */
+  poseDistance?(a: number[], b: number[]): { linear: number; angular: number };
 }
 export interface MotionLimits { jointSpeedDegPerS: number; jointAccDegPerS2: number; linSpeedMmPerS: number; linAccMmPerS2: number }
 /** NOT calibrated against a real DOBOT controller. Placeholder defaults, user-adjustable. */
@@ -47,6 +51,8 @@ export class MotionController {
       return !hit;
     });
   }
+  private lerp(a: number[], b: number[], u: number): number[] { return this.solver.interpolate ? this.solver.interpolate(a, b, u) : a.map((v, k) => v + (b[k]! - v) * u); }
+  private distance(a: number[], b: number[]): { linear: number; angular: number } { return this.solver.poseDistance ? this.solver.poseDistance(a, b) : { linear: Math.hypot(b[0]! - a[0]!, b[1]! - a[1]!, b[2]! - a[2]!), angular: Math.abs(b[3]! - a[3]!) }; }
   /** Dry-run a MoveL: returns first error along the path or null. Used for preview and pre-validation. */
   validatePath(cmd: MotionCmd, from: number[] = this.joints, samples = 200): string | null {
     const lim = this.solver.checkLimits(cmd.target);
@@ -55,7 +61,7 @@ export class MotionController {
     let ref = from;
     for (let i = 1; i <= samples; i++) {
       const u = i / samples;
-      const r = this.solver.ik(p0.map((v, k) => v + (p1[k]! - v) * u), ref);
+      const r = this.solver.ik(this.lerp(p0, p1, u), ref);
       if ('error' in r) return `MoveL không hợp lệ tại ${(u * 100).toFixed(0)}% quỹ đạo: ${r.error}`;
       if (r.joints.some((v, k) => Math.abs(v - ref[k]!) > 30)) return `MoveL đổi nhánh nghiệm đột ngột tại ${(u * 100).toFixed(0)}% quỹ đạo`;
       ref = r.joints;
@@ -71,7 +77,7 @@ export class MotionController {
       const u = i / samples;
       if (cmd.type === 'MOVE_J') out.push(this.joints.map((v, k) => v + (cmd.target[k]! - v) * u));
       else {
-        const r = this.solver.ik(p0.map((v, k) => v + (cmd.target[k]! - v) * u), ref);
+        const r = this.solver.ik(this.lerp(p0, cmd.target, u), ref);
         if ('error' in r) return { error: r.error };
         ref = r.joints; out.push(r.joints);
       }
@@ -106,11 +112,12 @@ export class MotionController {
         profile = trapezoid(dist, lim.jointSpeedDegPerS * k, lim.jointAccDegPerS2 * ka);
       } else {
         endP = cmd.target;
-        dist = Math.hypot(endP[0]! - startP[0]!, endP[1]! - startP[1]!, endP[2]! - startP[2]!);
-        const rot = Math.abs(endP[3]! - startP[3]!);
-        // Pure rotation at TCP: treat deg as mm*(1) fallback via joint rates to avoid zero-length profiles.
+        const d = this.distance(startP, endP); dist = d.linear; const rot = d.angular;
+        // Pure rotation at TCP: use the joint rates so that a zero-length path does not give a zero-length profile.
         const eff = dist > 1e-9 ? dist : rot;
-        profile = trapezoid(eff, dist > 1e-9 ? lim.linSpeedMmPerS * k : lim.jointSpeedDegPerS * k, dist > 1e-9 ? lim.linAccMmPerS2 * ka : lim.jointAccDegPerS2 * ka);
+        // a turn while translating must not exceed the angular rate either: slow the translation down to the rotation's pace
+        const vLin = dist > 1e-9 ? Math.min(lim.linSpeedMmPerS * k, rot > 1e-9 ? (lim.jointSpeedDegPerS * k * dist) / rot : Infinity) : lim.jointSpeedDegPerS * k;
+        profile = trapezoid(eff, vLin, dist > 1e-9 ? lim.linAccMmPerS2 * ka : lim.jointAccDegPerS2 * ka);
         dist = eff;
       }
       this.active = { cmd, profile, t: 0, startJ, startP, endP, deltaJ, dist };
@@ -130,7 +137,7 @@ export class MotionController {
     const rec = this.records.get(a.cmd.id)!; rec.progress = Math.min(1, u);
     if (a.cmd.type === 'MOVE_J') this.joints = a.startJ.map((v, i) => v + a.deltaJ[i]! * u);
     else {
-      const pose = a.startP.map((v, i) => v + (a.endP[i]! - v) * u);
+      const pose = this.lerp(a.startP, a.endP, u);
       const r = this.solver.ik(pose, this.joints);
       if ('error' in r) { rec.status = 'error'; rec.error = r.error; this.active = null; this.halted(a.cmd.id); return; }
       this.joints = r.joints;

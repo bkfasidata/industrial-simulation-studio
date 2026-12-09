@@ -1,0 +1,3 @@
+{ "name": "@iss/device-package", "version": "0.1.0", "private": true, "type": "module", "main": "src/index.ts", "types": "src/index.ts",
+  "scripts": { "typecheck": "tsc -p tsconfig.json" },
+  "dependencies": { "@iss/core": "workspace:*", "ajv": "^8.17.1", "fflate": "^0.8.2" } }

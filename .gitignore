@@ -3,3 +3,8 @@ dist
 *.tsbuildinfo
 test-results
 playwright-report
+
+# Evaluation packages whose CAD redistribution rights are NOT verified (DOBOT flange/controller, OMRON E3Z-LS61): never publish.
+/contracts/DOBOT_Robot_Kit/
+/contracts/OMRON_E3Z_LS61_2M.isssensor
+/docs/evidence-private/

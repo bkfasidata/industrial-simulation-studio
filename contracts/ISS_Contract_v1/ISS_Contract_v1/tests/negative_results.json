@@ -1,0 +1,42 @@
+[
+  {
+    "test": "missing_mesh",
+    "status": "PASS",
+    "message": "missing mesh models/j1.glb"
+  },
+  {
+    "test": "bad_hash",
+    "status": "PASS",
+    "message": "SHA-256 mismatch models/j1.glb"
+  },
+  {
+    "test": "zip_traversal",
+    "status": "PASS",
+    "message": "unsafe path: ../bad.txt"
+  },
+  {
+    "test": "unknown_version",
+    "status": "PASS",
+    "message": "'1.0.0' was expected"
+  },
+  {
+    "test": "joint_cycle",
+    "status": "PASS",
+    "message": "disconnected/cyclic part graph"
+  },
+  {
+    "test": "unknown_solver",
+    "status": "PASS",
+    "message": "'unknown-solver' is not one of ['serial-chain-v1', 'scara-v1']"
+  },
+  {
+    "test": "duplicate_port",
+    "status": "PASS",
+    "message": "duplicate port ID"
+  },
+  {
+    "test": "wrong_fk_reference",
+    "status": "PASS",
+    "message": "FK01: FK reference mismatch 9492.98mm/9.66369e-15deg"
+  }
+]
