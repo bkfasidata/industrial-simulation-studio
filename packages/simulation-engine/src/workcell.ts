@@ -4,7 +4,9 @@ import { rapierReady } from './rapier';
 import { ConveyorDevice } from './devices';
 import { MG400_DEFINITION, type DeviceDefinition } from '@iss/device-engine';
 import type { ActionStatus, ProgramHost, Value } from '@iss/program-runtime';
-import type { AssetRef, SceneObjectData, TeachingPoint } from '@iss/project-manager';
+import type { AssetRef, ControllerData, SceneObjectData, TeachingPoint } from '@iss/project-manager';
+import type { PackageSnapshot } from '@iss/device-package';
+import { PackageRobotDevice } from './packageDevices';
 import { GripperDevice, JointDevice, RobotDevice, type ActionState, type SimContext, type SimDevice } from './devices';
 import { CollisionEngine, G, allowMg400Adjacency, type Collider, type ColliderShapeSpec, type CollisionHit, type CollisionMode } from './collision';
 import { defaultAdapters, type DeviceAdapterRegistry } from './adapters';
@@ -23,6 +25,10 @@ export interface WorkcellInput {
   connections?: { from: string; to: string }[]; signalNames?: Record<string, string>;
   /** Imported models: their bounding box / hull are the colliders of the objects that show them. */
   assets?: AssetRef[];
+  /** Device packages (validated data) by key, for the instances that use them. */
+  packages?: Record<string, PackageSnapshot>;
+  /** One virtual controller per package robot instance. */
+  controllers?: ControllerData[];
 }
 export interface ActionInfo { handle: string; device: string; task: string; act: ActionState; action: string }
 export type LogFn = (level: 'info' | 'warn' | 'error', msg: string) => void;
@@ -70,19 +76,21 @@ export class Workcell {
     const byId = new Map(input.objects.map((o) => [o.id, o]));
     for (const o of input.objects) this.names.set(o.id, o.name);
     const defOf = (id: string): DeviceDefinition | undefined => (id === MG400_DEF_ID ? MG400_DEFINITION : input.deviceDefs.find((d) => d.id === id));
+    const assetsById = new Map((input.assets ?? []).map((a) => [a.id, a]));
     for (const o of input.objects) {
-      if (o.product) { const M = this.worldMatrix(o.id); const pos = mat4.transformPoint(M, [0, 0, 0]); this.objects.add({ id: o.id, name: o.name, pos, yaw: Math.atan2(M[1]!, M[0]!), size: productSize(o), graspable: o.product.graspable }); }
+      if (o.product) { const M = this.worldMatrix(o.id); const ab = o.kind === 'asset' ? assetsById.get(o.assetId ?? '')?.bbox : undefined; const off: Vec3 | undefined = ab ? ab.max.map((v, i) => ((v + ab.min[i]!) / 2) * o.scale[i]!) as Vec3 : undefined; const pos = mat4.transformPoint(M, off ?? [0, 0, 0]); this.objects.add({ id: o.id, name: o.name, pos, yaw: Math.atan2(M[1]!, M[0]!), size: productSize(o), graspable: o.product.graspable, originOffset: off }); }
       if (o.kind !== 'device' || !o.device) continue;
       const base = defOf(o.device.definitionId);
       if (!base) { this.log('warn', `Thiết bị "${o.name}" thiếu định nghĩa ${o.device.definitionId}`); continue; }
       const def: DeviceDefinition = { ...base, parameters: { ...base.parameters, ...(o.device.params ?? {}) } };
-      const d = this.adapters.create({ id: o.id, name: o.name, def, obj: o });
+      let d: SimDevice; try { d = this.adapters.create({ id: o.id, name: o.name, def, obj: o, input }); } catch (e) { this.log('error', `Không tạo được thiết bị "${o.name}": ${(e as Error).message}`); continue; }
       this.devices.set(o.id, d);
       for (const [list, dir] of [[def.inputSignals, 'in'], [def.outputSignals, 'out']] as const) for (const s of list) {
         const id = `${o.id}.${s.id}`;
         this.bus.register({ id, name: input.signalNames?.[id] ?? `${o.name}.${s.name}`, owner: o.id, direction: dir, type: s.type, kind: s.kind, default: s.default, writable: dir === 'out' && s.programWritable, min: s.min, max: s.max });
       }
     }
+    this.registerControllers(input);
     // auto-mount grippers on a robot when none is configured
     const firstRobot = [...this.devices.values()].find((d) => d instanceof RobotDevice);
     for (const d of this.devices.values()) if (d instanceof GripperDevice && !d.def.parameters.mountRobot && firstRobot) d.setMount(firstRobot.id);
@@ -95,10 +103,42 @@ export class Workcell {
   }
   reset(): void { this.build(this.input); }
 
+  // ---------- controllers ----------
+  /** Controller instance → its robot, by ID. Ports come from the robot's package; the namespace is the controller ID. */
+  controllers = new Map<string, ControllerData>();
+  private registerControllers(input: WorkcellInput): void {
+    this.controllers = new Map();
+    for (const c of input.controllers ?? []) {
+      const robot = this.devices.get(c.robotId);
+      if (!(robot instanceof PackageRobotDevice)) { this.log('warn', `Controller "${c.name}": robot ${c.robotId} không tồn tại hoặc không phải robot gói thiết bị`); continue; }
+      this.controllers.set(c.id, c);
+      for (const p of robot.pkg.device.controller!.ports) this.bus.register({ id: `${c.id}.${p.id}`, name: `${c.name} › ${p.id}`, owner: c.id, direction: p.direction === 'input' ? 'in' : 'out', type: 'bool', kind: 'level', default: p.default, writable: p.direction === 'output' });
+    }
+  }
+  /** Ports of one controller, as declared by the package of its robot. */
+  controllerPorts(controllerId: string) { const c = this.controllers.get(controllerId); const r = c && this.devices.get(c.robotId); return r instanceof PackageRobotDevice ? r.pkg.device.controller!.ports : []; }
+  /**
+   * The ProgramHost of ONE controller: it can drive only its own robot, read/write only its own ports and see only its own teaching
+   * points. Tasks are prefixed with the controller ID so two controllers never collide on "main".
+   */
+  hostFor(c: { id: string; name: string; robotId: string }): ProgramHost {
+    const b = this.host; const own = (id: string) => id.startsWith(`${c.id}.`); const deny = (id: string) => `Controller "${c.name}" không được truy cập tín hiệu của controller khác ("${b.signals.label(id)}")`;
+    return {
+      signals: { ...b.signals, has: (id) => own(id) && b.signals.has(id), read: (id) => (own(id) ? b.signals.read(id) : undefined), write: (id, v) => (own(id) ? b.signals.write(id, v) : deny(id)), pulse: (id, ms) => (own(id) ? b.signals.pulse(id, ms) : deny(id)) },
+      devices: {
+        ...b.devices, has: (id) => id === c.robotId,
+        startAction: (req) => (req.device !== c.robotId ? { ok: false, error: `Controller "${c.name}" chỉ điều khiển robot của nó, không phải "${b.devices.label(req.device)}"` } : b.devices.startAction({ ...req, task: `${c.id}/${req.task}` })),
+        getState: (d, k) => (d === c.robotId ? b.devices.getState(d, k) : undefined), isIdle: (d) => (d === c.robotId ? b.devices.isIdle(d) : true), reset: (d) => (d === c.robotId ? b.devices.reset(d) : `Controller "${c.name}" không được reset thiết bị khác`),
+      },
+      points: { get: (id) => { const p = this.input.points.find((x) => x.id === id); return p && p.deviceId === c.robotId ? b.points.get(id) : undefined; } },
+      log: (l, m) => b.log(l, `[${c.name}] ${m}`),
+    };
+  }
+
   // ---------- collision ----------
   private registerColliders(input: WorkcellInput): void {
     const e = this.collision; const assets = new Map((input.assets ?? []).map((a) => [a.id, a]));
-    for (const d of this.devices.values()) { d.colliders?.().forEach((c) => e.add(c)); if (d instanceof RobotDevice) allowMg400Adjacency(e, d.id); if (d instanceof JointDevice) this.registerMeshParts(d, assets); }
+    for (const d of this.devices.values()) { d.colliders?.().forEach((c) => e.add(c)); if (d instanceof RobotDevice) allowMg400Adjacency(e, d.id); if (d instanceof PackageRobotDevice) e.allowSelf(d.id); /* link boxes of one arm overlap by construction */ if (d instanceof JointDevice) this.registerMeshParts(d, assets); }
     // a mounted gripper is bolted to ITS robot's flange: only those pairs may touch
     for (const g of this.devices.values()) {
       if (!(g instanceof GripperDevice)) continue; const mount = String(g.def.parameters.mountRobot ?? '');
@@ -107,7 +147,7 @@ export class Workcell {
     }
     for (const o of input.objects) {
       if (o.kind === 'device') continue;
-      if (o.product && o.primitive) { e.add(productCollider(o.id, o.name, this.objects.objects.get(o.id)?.size ?? [50, 50, 50])); continue; }
+      if (o.product) { e.add(productCollider(o.id, o.name, this.objects.objects.get(o.id)?.size ?? [50, 50, 50])); continue; }
       if (o.collider?.type === 'none') continue;
       const made = o.primitive && o.kind !== 'frame' ? this.primitiveShape(o) : o.kind === 'asset' && o.assetId ? this.assetShape(o, assets.get(o.assetId)) : null;
       if (!made) continue;
@@ -248,11 +288,15 @@ export class Workcell {
   get robots(): Map<string, RobotDevice> { return new Map([...this.devices].filter((e): e is [string, RobotDevice] => e[1] instanceof RobotDevice)); }
   /** World pose the renderer should apply to this scene object each frame, if the simulation drives it. */
   driven(id: string): { pos: Vec3; yaw: number; rot?: [number, number, number, number] } | null {
-    const o = this.objects.objects.get(id); if (o) return { pos: o.pos, yaw: o.yaw, rot: o.rot };
+    const o = this.objects.objects.get(id);
+    if (o?.originOffset) { const c = Math.cos(o.yaw), s = Math.sin(o.yaw), f = o.originOffset; return { pos: [o.pos[0] - (f[0] * c - f[1] * s), o.pos[1] - (f[0] * s + f[1] * c), o.pos[2] - f[2]], yaw: o.yaw, rot: o.rot }; } // scene origin, not centre
+    if (o) return { pos: o.pos, yaw: o.yaw, rot: o.rot };
     const d = this.devices.get(id);
     if (d instanceof GripperDevice) { const r = this.cx.robot(String(d.def.parameters.mountRobot ?? '')); if (r) { const w = r.tcpWorld(this.cx); return { pos: w.pos, yaw: w.yaw }; } }
     return null;
   }
+  /** Move a work-piece while the simulation runs (feeding a part into a sensor zone). Runtime only: the project is untouched and Reset puts it back. `centre` is the centre of the object. */
+  setObjectPose(id: string, centre: Vec3, yaw?: number): boolean { const o = this.objects.objects.get(id); if (!o) return false; o.pos = [...centre]; if (yaw !== undefined) o.yaw = yaw; return true; }
   get spawnedObjects(): { id: string }[] { return [...this.objects.objects.values()].filter((o) => o.id.includes('#p')); }
 
   // ---------- step ----------

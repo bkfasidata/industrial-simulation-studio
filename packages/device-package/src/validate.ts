@@ -3,6 +3,7 @@ import packageSchema from '../schemas/package.schema.json';
 import { PackageError, fail, parseStrictJson, require, sha256Hex, validateGlb } from './base';
 import { readPackageZip } from './zip';
 import { unsupportedReasons } from './capabilities';
+import { glbBoundsMm } from './glb';
 import { KIND_EXTENSION, packageKey, type DeviceData, type DevicePackage, type FrameData, type ImportResult, type JointData, type ManifestData, type PackageIssue, type PartData, type PoseData } from './types';
 
 const ajv = new Ajv2020({ strict: false, allErrors: false, validateFormats: false });
@@ -114,7 +115,8 @@ export function validatePackage(bytes: Uint8Array, fileName: string): ImportResu
     checkRefs(d, m, files);
     unique(v.fk, 'FK'); unique(v.ik, 'IK'); unique(v.behaviorCases, 'behavior case');
     const kept = new Map([...files].filter(([n]) => n.startsWith('models/') || n === 'thumbnail.png'));
-    const pkg: DevicePackage = { key: packageKey(m), fileName, manifest: m, device: d, validation: v, sources: s, files: kept };
+    const bounds: DevicePackage['bounds'] = {}; for (const [n, b] of kept) if (n.endsWith('.glb')) { const bb = glbBoundsMm(b); if (bb) bounds[n] = bb; }
+    const pkg: DevicePackage = { key: packageKey(m), fileName, manifest: m, device: d, validation: v, sources: s, files: kept, bounds };
     const warnings: PackageIssue[] = [];
     if (!m.fixture) warnings.push({ code: 'PROVENANCE', message: `Nguồn: ${s.status}. ${s.license ?? 'Giấy phép không khai báo'} — xem sources.json trước khi phân phối` });
     return { ok: true, pkg, warnings };

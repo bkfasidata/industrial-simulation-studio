@@ -129,3 +129,14 @@ describe.skipIf(!DOBOT.every(existsSync))('DOBOT MG400, DOBOT CR3 and OMRON E3Z-
     const r = validatePackage(mutate(read(DOBOT[0]!), 'manifest.json', (m) => { m.schemaVersion = '1.0.0'; }, false), 'DOBOT_MG400.issrobot'); expect(r.ok).toBe(false);
   });
 });
+
+describe.skipIf(!DOBOT.every(existsSync))('geometry bounds read from the GLB accessors', () => {
+  it('CR3 and MG400 parts have plausible bounds in mm (Z-up)', () => {
+    const cr = importPackage(read(DOBOT[1]!), 'DOBOT_CR3.issrobot'), mg = importPackage(read(DOBOT[0]!), 'DOBOT_MG400.issrobot'), e3z = importPackage(read(DOBOT[2]!), 'OMRON_E3Z_LS61_2M.isssensor');
+    if (!cr.ok || !mg.ok || !e3z.ok) throw new Error('import');
+    const size = (b: { min: number[]; max: number[] }) => b.max.map((v, i) => v - b.min[i]!);
+    const ctl = cr.pkg.bounds['models/controller.glb']!; const [sx, sy, sz] = size(ctl).map(Math.round).sort((a, b) => a - b); expect(sx).toBe(220); expect(sy).toBeGreaterThanOrEqual(440); expect(sz).toBeGreaterThanOrEqual(440); expect(sz).toBeLessThan(480); // README: body 220 x 440 x 440 mm, feet and panel extra
+    expect(Object.keys(mg.pkg.bounds)).toHaveLength(10); expect(mg.pkg.bounds['models/base_link.glb']!.max[2]).toBeGreaterThan(50);
+    const body = size(e3z.pkg.bounds['models/body.glb']!); expect(Math.max(...body)).toBeLessThan(120); expect(Math.max(...body)).toBeGreaterThan(5);
+  });
+});

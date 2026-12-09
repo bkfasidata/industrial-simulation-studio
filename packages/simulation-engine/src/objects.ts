@@ -4,6 +4,8 @@ export type Owner = { kind: 'free' } | { kind: 'conveyor'; id: string } | { kind
 export interface WorldObject {
   id: string; name: string; pos: Vec3; yaw: number; size: Vec3; graspable: boolean; owner: Owner;
   initial: { pos: Vec3; yaw: number };
+  /** Centre of the object relative to its scene origin, in the object's own frame (CAD workpieces rarely have the origin at the centre). */
+  originOffset?: Vec3;
   /** Set while held: pose of the object in the holder's frame when grasped. */
   held?: { offset: Vec3; yawOffset: number };
   /** Full orientation + velocity: only filled in Hybrid Physics Mode (products can tumble). */

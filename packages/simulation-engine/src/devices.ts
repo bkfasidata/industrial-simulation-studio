@@ -268,18 +268,20 @@ export class SensorDevice implements SimDevice {
 const toJ = (v: Value | undefined): number[] | null => (v && typeof v === 'object' && !Array.isArray(v) && v.t === 'joint' ? v.v : null);
 export class RobotDevice implements SimDevice {
   readonly phase = 0; readonly state = { joints: {} as Record<string, number> };
-  mc: MotionController; solver: RobotSolver; initial: number[]; speed = 50; acc = 100; tool: Vec3 = [0, 0, 0]; private seq = 0; private acts: { id: string; act: ActionState }[] = [];
-  constructor(readonly id: string, readonly name: string, readonly def: DeviceDefinition, initial: number[] = [0, 0, 0, 0], tool?: Vec3) {
+  mc: MotionController; solver: RobotSolver; initial: number[]; speed = 50; acc = 100; tool: Vec3 = [0, 0, 0]; protected seq = 0; protected acts: { id: string; act: ActionState }[] = [];
+  /** While a controller is paused only ITS robot freezes; the rest of the workcell keeps running. */
+  hold = false;
+  constructor(readonly id: string, readonly name: string, readonly def: DeviceDefinition, initial: number[] = [0, 0, 0, 0], tool?: Vec3, protected readonly solverFactory?: (tool: Vec3) => RobotSolver) {
     this.initial = [...initial]; if (tool) this.tool = [...tool]; this.initialTool = [...this.tool]; this.solver = this.makeSolver(); this.mc = new MotionController(this.solver, initial);
   }
-  private initialTool: Vec3 = [0, 0, 0]; scaleSpeed = 1;
-  private makeSolver(): RobotSolver { return createMg400Solver({ x: this.tool[0], y: this.tool[1], z: this.tool[2] }); }
+  protected initialTool: Vec3 = [0, 0, 0]; scaleSpeed = 1;
+  protected makeSolver(): RobotSolver { return this.solverFactory ? this.solverFactory(this.tool) : createMg400Solver({ x: this.tool[0], y: this.tool[1], z: this.tool[2] }); }
   resolvedJoints() { return {}; }
   tcpWorld(cx: SimContext): { pos: Vec3; yaw: number } {
     const M = cx.worldMatrix(this.id), p = this.mc.tcp;
     return { pos: mat4.transformPoint(M, [p[0]!, p[1]!, p[2]!]), yaw: Math.atan2(M[1]!, M[0]!) + (p[3]! * Math.PI) / 180 };
   }
-  private enqueue(type: 'MOVE_J' | 'MOVE_L', target: number[]): StartResult {
+  protected enqueue(type: 'MOVE_J' | 'MOVE_L', target: number[]): StartResult {
     const cmd = { id: `rm_${this.id}_${++this.seq}`, type, target, speedPercent: Math.min(100, Math.max(1, this.speed * this.scaleSpeed)), accPercent: this.acc } as const;
     const err = this.mc.validatePath(cmd); if (err) return fail(err);
     this.mc.enqueue(cmd); const act: ActionState = { status: 'running' }; this.acts.push({ id: cmd.id, act }); return ok(act);
@@ -316,6 +318,7 @@ export class RobotDevice implements SimDevice {
     return fail(`Robot không có hành động "${action}"`);
   }
   step(dt: number): void {
+    if (this.hold) return;
     this.mc.step(dt);
     this.acts = this.acts.filter(({ id, act }) => {
       const r = this.mc.status(id); if (!r) { act.status = 'failed'; act.error = 'Mất lệnh chuyển động'; return false; }

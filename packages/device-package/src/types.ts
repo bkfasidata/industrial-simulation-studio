@@ -35,6 +35,8 @@ export interface DevicePackage {
   manifest: ManifestData; device: DeviceData; validation: ValidationData; sources: SourcesData;
   /** models/*.glb and thumbnail.png, exactly as shipped */
   files: Map<string, Uint8Array>;
+  /** axis-aligned bounds (mm, Z-up, in the frame of each GLB's own geometry) — enough for colliders and placement without parsing meshes again */
+  bounds: Record<string, { min: [number, number, number]; max: [number, number, number] }>;
 }
 export interface PackageIssue { code: string; message: string; path?: string }
 export type ImportResult = { ok: true; pkg: DevicePackage; warnings: PackageIssue[] } | { ok: false; errors: PackageIssue[] };

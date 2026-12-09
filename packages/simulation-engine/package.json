@@ -11,6 +11,7 @@
   "dependencies": {
     "@iss/core": "workspace:*",
     "@iss/device-engine": "workspace:*",
+    "@iss/device-package": "workspace:*",
     "@iss/motion-engine": "workspace:*",
     "@iss/kinematics-engine": "workspace:*",
     "@iss/program-runtime": "workspace:*",

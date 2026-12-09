@@ -9,6 +9,8 @@ export * from './rapier';
 export * from './broadphase';
 export * from './collision';
 export * from './adapters';
+export * from './packageDevices';
+export * from './demo';
 export * from './reachability';
 export * from './physics';
 export * from './analytics';

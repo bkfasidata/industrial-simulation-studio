@@ -72,7 +72,7 @@ interface Found { a: number; b: number; hit: CollisionHit }
  */
 export class CollisionEngine {
   private colliders = new Map<string, Entry>();
-  private allowed = new Set<string>(); private allowedOwners = new Set<string>();
+  private allowed = new Set<string>(); private allowedOwners = new Set<string>(); private selfAllowed = new Set<string>();
   private seq = 0; private version = 0;
   private fixed: { version: number; poses: Mat4[]; ids: string[]; tree: StaticTree<Posed>; hits: Found[] } | null = null;
   touchToleranceMm = 0.5;
@@ -88,7 +88,9 @@ export class CollisionEngine {
   allowPair(a: string, b: string): void { this.allowed.add(this.key(a, b)); this.version++; }
   /** Whole owners may touch each other. */
   allowOwners(a: string, b: string): void { this.allowedOwners.add(this.key(a, b)); this.version++; }
-  isAllowed(a: Collider, b: Collider): boolean { return a.attachedTo === b.owner || b.attachedTo === a.owner || this.allowed.has(this.key(a.id, b.id)) || (a.owner !== b.owner && this.allowedOwners.has(this.key(a.owner, b.owner))); }
+  /** Parts of one owner never collide with each other (used for mesh-bound robots, whose link boxes overlap by construction). */
+  allowSelf(owner: string): void { this.selfAllowed.add(owner); this.version++; }
+  isAllowed(a: Collider, b: Collider): boolean { return (a.owner === b.owner && this.selfAllowed.has(a.owner)) || a.attachedTo === b.owner || b.attachedTo === a.owner || this.allowed.has(this.key(a.id, b.id)) || (a.owner !== b.owner && this.allowedOwners.has(this.key(a.owner, b.owner))); }
   clear(): void { this.colliders.clear(); this.allowed.clear(); this.allowedOwners.clear(); this.version++; this.fixed = null; }
 
   private built(c: Entry): Built[] { return (c.built ??= build(c.shape)); }

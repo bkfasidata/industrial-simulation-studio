@@ -3,13 +3,18 @@ import { BlockRegistry, compileWorkspace, type CompileContext, type CompileResul
 import type { Workcell } from './workcell';
 
 /** Derive the static-validation context (devices, signals, points) and sync the Block Registry from the live workcell. */
-export function buildCompileContext(wc: Workcell, registry: BlockRegistry): CompileContext {
+/**
+ * With `controllerId` the program can only see what that controller owns: its robot, its ports, its teaching points. Anything else is
+ * reported at compile time as "does not exist" — a block can never silently reach another controller's robot or I/O.
+ */
+export function buildCompileContext(wc: Workcell, registry: BlockRegistry, controllerId?: string): CompileContext {
   registry.syncDevices([MG400_DEFINITION, ...[...wc.devices.values()].map((d) => d.def)]);
+  const c = controllerId ? wc.controllers.get(controllerId) : undefined; const mine = (id: string) => !controllerId || (c !== undefined && id === c.robotId);
   return {
     registry,
-    devices: new Map([...wc.devices].map(([id, d]) => [id, { id, name: d.name, def: d.def }])),
-    signals: new Map([...wc.bus.signals].map(([id, s]) => [id, { name: s.name, writable: s.writable, direction: s.direction, type: s.type, owner: s.owner, min: s.min, max: s.max }])),
-    points: new Map(wc.input.points.map((p) => [p.id, { name: p.name, deviceId: p.deviceId }])),
+    devices: new Map([...wc.devices].filter(([id]) => mine(id)).map(([id, d]) => [id, { id, name: d.name, def: d.def }])),
+    signals: new Map([...wc.bus.signals].filter(([id]) => !controllerId || id.startsWith(`${controllerId}.`)).map(([id, s]) => [id, { name: s.name, writable: s.writable, direction: s.direction, type: s.type, owner: s.owner, min: s.min, max: s.max }])),
+    points: new Map(wc.input.points.filter((p) => mine(p.deviceId)).map((p) => [p.id, { name: p.name, deviceId: p.deviceId }])),
   };
 }
 export function compileForWorkcell(ws: JWorkspace, wc: Workcell, registry: BlockRegistry, name?: string): CompileResult2 {

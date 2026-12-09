@@ -17,7 +17,7 @@ export interface ExampleProject {
 export const exampleInput = (e: ExampleProject): WorkcellInput => ({ objects: e.objects, deviceDefs: e.deviceDefs, points: e.points, connections: e.connections });
 
 // ---------- tiny Blockly-JSON DSL ----------
-class Dsl {
+export class Dsl {
   private n = 0;
   constructor(private prefix: string) {}
   b(type: string, fields: Record<string, unknown> = {}, inputs: Record<string, JBlock> = {}): JBlock {

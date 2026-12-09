@@ -127,6 +127,8 @@ export class PackageSolver {
     this.tcpMat = mat4.compose(t?.position ?? [0, 0, 0], tq); this.tol = opts.tolerance ?? { positionMm: 0.005, orientationDeg: 0.005 }; this.extraSeeds = opts.seeds ?? [];
   }
   get jointIds(): string[] { return this.tree.active; }
+  /** Home joint values declared by the package (not a calibrated zero of any real robot). */
+  get homeJoints(): number[] { return [...this.home]; }
   /** TCP pose in the base frame as a 4x4 matrix. */
   tcpWorld(q: number[]): Mat4 { return mat4.multiply(this.tree.frameWorld(q, this.flangeFrameId), this.tcpMat); }
   flangeWorld(q: number[]): Mat4 { return this.tree.frameWorld(q, this.flangeFrameId); }
