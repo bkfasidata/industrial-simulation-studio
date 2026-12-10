@@ -215,6 +215,8 @@ export class PackageSolver {
     }
     return { error: `Điểm nằm ngoài vùng làm việc (sai số tốt nhất ${best!.pos.toFixed(2)} mm / ${best!.ori.toFixed(2)}°)` };
   }
+  /** Limits of the active joints and which of them are periodic (revolute / continuous): the planner uses it to choose the equivalent angle q + 360k closest to the previous sample. */
+  jointLimits(): { min: number[]; max: number[]; wraps: boolean[] } { return { min: [...this.lo], max: [...this.hi], wraps: this.tree.active.map((id) => { const t = this.tree.joints.get(id)!.type; return t === 'revolute' || t === 'continuous'; }) }; }
   ik(pose: number[], ref: number[]): { joints: number[]; nearSingular?: boolean } | { error: string } {
     if (pose.length < this.poseSize || pose.some((v) => !Number.isFinite(v))) return { error: 'Pose không hợp lệ (thiếu hoặc không hữu hạn)' };
     const rot = this.poseToRotation(pose); const r = this.solve({ p: [pose[0]!, pose[1]!, pose[2]!], rot, yaw: this.taskSpace === 'position-yaw' ? pose[3]! : undefined }, ref);

@@ -62,6 +62,8 @@ export class Workcell {
   // ----- collision -----
   collision = new CollisionEngine(); collisionMode: CollisionMode = 'disabled'; collisionEvery = 4;
   private colTick = 0; private activePairs = new Set<string>(); private newHits: CollisionHit[] = []; private staticPoses = new Map<string, Mat4>();
+  /** Scene objects whose pose depends on a mechanical attachment (own or inherited): their collider is NOT static and is re-posed from worldMatrix every check. Value = collider offset from the object origin. */
+  private movingBodies = new Map<string, Vec3 | undefined>();
   /** Mesh-model device parts: their box is centred away from the part origin. */
   private partOffsets = new Map<string, Mat4>();
   onEvent?: (type: 'product-generated' | 'product-picked' | 'product-placed', data: { object: string; device: string }) => void;
@@ -73,7 +75,7 @@ export class Workcell {
   build(input: WorkcellInput): void {
     this.input = input; this.bus = new SignalBus(); this.objects = new ObjectWorld(); this.devices = new Map(); this.acts.clear(); this.mats.clear(); this.names.clear();
     this.physics?.free(); this.physics = null;
-    this.collision = new CollisionEngine(); this.staticPoses = new Map(); this.activePairs.clear(); this.newHits = []; this.colliding = new Set(); this.lastHits = []; this.colTick = 0; this.partOffsets = new Map();
+    this.collision = new CollisionEngine(); this.staticPoses = new Map(); this.movingBodies = new Map(); this.activePairs.clear(); this.newHits = []; this.colliding = new Set(); this.lastHits = []; this.colTick = 0; this.partOffsets = new Map();
     const byId = new Map(input.objects.map((o) => [o.id, o]));
     for (const o of input.objects) this.names.set(o.id, o.name);
     const defOf = (id: string): DeviceDefinition | undefined => (id === MG400_DEF_ID ? MG400_DEFINITION : input.deviceDefs.find((d) => d.id === id));
@@ -152,8 +154,32 @@ export class Workcell {
       if (o.collider?.type === 'none') continue;
       const made = o.primitive && o.kind !== 'frame' ? this.primitiveShape(o) : o.kind === 'asset' && o.assetId ? this.assetShape(o, assets.get(o.assetId)) : null;
       if (!made) continue;
-      e.add({ id: o.id, owner: o.id, link: 'body', name: o.name, shape: made.shape, group: G.STATIC, mask: 0xffff, static: true });
-      this.staticPoses.set(o.id, made.offset ? mat4.multiply(this.worldMatrix(o.id), mat4.fromTranslation(made.offset)) : this.worldMatrix(o.id));
+      const moves = this.followsAttachment(o, input.objects);
+      e.add({ id: o.id, owner: o.id, link: 'body', name: o.name, shape: made.shape, group: moves ? G.DEVICE : G.STATIC, mask: 0xffff, static: !moves });
+      if (moves) this.movingBodies.set(o.id, made.offset); else this.staticPoses.set(o.id, made.offset ? mat4.multiply(this.worldMatrix(o.id), mat4.fromTranslation(made.offset)) : this.worldMatrix(o.id));
+    }
+    this.allowMountedContacts(input);
+  }
+  /** True when the object, or any ancestor in its parent / attachment chain, is attached to a frame of another object (so its pose changes while the simulation runs). */
+  private followsAttachment(o: SceneObjectData, all: SceneObjectData[]): boolean {
+    const byId = new Map(all.map((x) => [x.id, x])); let cur: SceneObjectData | undefined = o;
+    for (let g = 0; cur && g < 64; g++) { if (cur.attachment) return true; cur = cur.parentId ? byId.get(cur.parentId) : undefined; }
+    return false;
+  }
+  /**
+   * A mounted object touches the part it is bolted to — nothing else. For an attachment to a package frame that is the part carrying the frame and its kinematic parent
+   * (a tool plate overlaps the flange and the wrist); without a frame, the whole parent. Everything else the mounted object meets is a collision.
+   */
+  private allowMountedContacts(input: WorkcellInput): void {
+    const e = this.collision; const byId = new Map(input.objects.map((x) => [x.id, x]));
+    for (const o of input.objects) {
+      if (o.parentId && byId.has(o.parentId)) e.allowOwners(o.id, o.parentId);
+      const a = o.attachment; if (!a) continue;
+      const parent = byId.get(a.parentId); const pk = parent?.device ? input.packages?.[parent.device.definitionId] : undefined; const frame = pk && a.parentFrameId ? pk.device.frames.find((f) => f.id === a.parentFrameId) : undefined;
+      const carrier = new Set<string>(); if (frame) { carrier.add(frame.partId); const j = pk!.device.joints.find((x) => x.child === frame.partId); if (j) carrier.add(j.parent); }
+      const mine = e.list().filter((c) => c.owner === o.id).map((c) => c.id); if (!mine.length) continue;
+      if (!frame) { e.allowOwners(o.id, a.parentId); continue; }
+      for (const c of e.list()) if (c.owner === a.parentId && carrier.has(c.link)) for (const m of mine) e.allowPair(m, c.id);
     }
   }
   private primitiveShape(o: SceneObjectData): { shape: ColliderShapeSpec; offset?: Vec3 } | null {
@@ -208,6 +234,7 @@ export class Workcell {
   /** Poses of every collider for the CURRENT state (static + devices + products). */
   collisionPoses(): Map<string, Mat4> {
     const m = new Map(this.staticPoses);
+    for (const [id, off] of this.movingBodies) { const W = this.worldMatrix(id); m.set(id, off ? mat4.multiply(W, mat4.fromTranslation(off)) : W); }
     for (const d of this.devices.values()) d.colliderPoses?.(this.cx).forEach((v, k) => m.set(k, this.offset(k, v)));
     for (const o of this.objects.objects.values()) if (this.collision.has(o.id)) m.set(o.id, mat4.compose(o.pos, o.rot ?? quat.fromAxisAngleRad([0, 0, 1], o.yaw)));
     return m;
@@ -294,8 +321,14 @@ export class Workcell {
     return m;
   }
   /** World matrix (translation+rotation chain; scale is ignored for device frames). An object attached to a frame follows that frame live, so it is never cached. */
+  private resolving = new Set<string>();
   worldMatrix(id: string): Mat4 {
     const hit = this.mats.get(id); if (hit) return hit;
+    if (this.resolving.has(id)) { if (!this.cycleLogged.has(id)) { this.cycleLogged.add(id); this.log('error', `Vòng lặp cha-con / gắn cơ khí tại "${this.names.get(id) ?? id}": vị trí không xác định được, dùng gốc toạ độ`); } return mat4.identity(); }
+    this.resolving.add(id); try { return this.computeWorld(id); } finally { this.resolving.delete(id); }
+  }
+  private cycleLogged = new Set<string>();
+  private computeWorld(id: string): Mat4 {
     const byId = new Map(this.input.objects.map((o) => [o.id, o])); let m = mat4.identity(); let cur: SceneObjectData | undefined = byId.get(id); let guard = 0; let dynamic = false;
     while (cur && guard++ < 64) {
       if (cur.attachment) { const a = this.attachmentMatrix(cur); if (a) { m = mat4.multiply(a, m); dynamic = true; break; } }

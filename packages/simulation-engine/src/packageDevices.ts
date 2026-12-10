@@ -1,7 +1,7 @@
 import { mat4, quat, type Mat4, type Vec3 } from '@iss/core';
 import { DeviceDefinitionSchema, type DeviceDefinition } from '@iss/device-engine';
 import type { PackageSnapshot, PoseData } from '@iss/device-package';
-import { PackageSolver } from '@iss/kinematics-engine';
+import { KinematicTree, PackageSolver } from '@iss/kinematics-engine';
 import type { Value } from '@iss/program-runtime';
 import { G, type Collider } from './collision';
 import { RobotDevice, type SimContext, type SimDevice, type StartResult } from './devices';
@@ -137,6 +137,19 @@ export class ObjectDetectorDevice implements SimDevice {
     this.range = Math.max(0, Math.min(this.zone[0], o.rangeMm ?? this.zone[0])); this.activeOn = o.activeOn ?? (b.activeOn as boolean);
   }
   resolvedJoints() { return {}; }
+  private tree?: KinematicTree;
+  /** One box per mesh-bearing part (bounds of its GLB): the housing of the sensor is a physical obstacle like any other device. Same rule as the robots. */
+  colliders(): Collider[] {
+    const out: Collider[] = [];
+    for (const p of this.pkg.device.parts) { const b = p.mesh && this.pkg.bounds[p.mesh.path]; if (!b) continue; out.push({ id: `${this.id}#${p.id}`, owner: this.id, link: p.id, name: p.id, shape: { kind: 'box', size: [b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]] }, group: G.DEVICE, mask: G.STATIC | G.DEVICE | G.PRODUCT | G.ROBOT | G.TOOL }); }
+    return out;
+  }
+  /** Pose = object world matrix (follows the parent frame live when attached) · part transform · mesh local pose · box centre — the chain the renderer and the detection frame use. */
+  colliderPoses(cx: SimContext): Map<string, Mat4> {
+    this.tree ??= new KinematicTree(this.pkg.device); const M = cx.worldMatrix(this.id), parts = this.tree.allParts([]), out = new Map<string, Mat4>();
+    for (const p of this.pkg.device.parts) { const b = p.mesh && this.pkg.bounds[p.mesh.path]; if (!b) continue; const c: Vec3 = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2]; out.set(`${this.id}#${p.id}`, mat4.multiply(mat4.multiply(mat4.multiply(M, parts.get(p.id)!), poseMat(p.mesh!.localPose)), mat4.fromTranslation(c))); }
+    return out;
+  }
   /** Detection frame in the world. */
   detectionWorld(cx: SimContext): Mat4 { return mat4.multiply(cx.worldMatrix(this.id), this.frame); }
   /** The reference test: a centre in the detection frame → detected? */

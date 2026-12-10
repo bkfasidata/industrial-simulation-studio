@@ -37,7 +37,9 @@ export class Simulation {
   /** Set when a run starts: contacts that already exist are evaluated before anything moves. */
   private startCheck = false;
   // ----- virtual controllers (package robots): each has its own runtime on the shared clock -----
-  readonly controllers = new Map<string, ControllerRuntime>(); ctrlTrace: ControllerTraceRow[] = []; readonly ctrlTraceCap = 50_000; private ctrlEdge = 0; private interpOpts: InterpreterOptions = {};
+  readonly controllers = new Map<string, ControllerRuntime>(); ctrlTrace: ControllerTraceRow[] = []; readonly ctrlTraceCap = 50_000; private ctrlEdge = 0;
+  /** Simulation time of the Run that the controller trace belongs to: every trace row is relative to it (the Run starts at t = 0). */
+  private ctrlT0 = 0; private interpOpts: InterpreterOptions = {};
   /** UI hook: a controller's state or highlighted blocks changed. */
   onControllerChange?: (controllerId: string) => void;
   constructor(log: LogFn = () => {}, cb: Callbacks = {}, opts: InterpreterOptions = {}) {
@@ -58,7 +60,7 @@ export class Simulation {
   build(input: WorkcellInput): void { this.workcell.build(input); this.bindWorkcellEvents(); this.interp.setHost(this.workcell.host); this.time = 0; this.buildControllers(); }
   load(p: IrProgram): void { this.interp.load(p); }
   /** Back to the initial state of the whole workcell and the program. */
-  reset(): void { this.interp.stop(); this.clearCollisionLog(); this.startCheck = false; this.trace = []; this.started = false; this.pathLog.clear(); this.workcell.reset(); this.interp.setHost(this.workcell.host); this.interp.reset(); this.time = 0; this.clock.accumulator = 0; this.clock.simTime = 0; this.ctrlTrace = []; this.ctrlEdge = 0; this.buildControllers(); }
+  reset(): void { this.interp.stop(); this.clearCollisionLog(); this.startCheck = false; this.trace = []; this.started = false; this.pathLog.clear(); this.workcell.reset(); this.interp.setHost(this.workcell.host); this.interp.reset(); this.time = 0; this.clock.accumulator = 0; this.clock.simTime = 0; this.ctrlTrace = []; this.ctrlEdge = 0; this.ctrlT0 = 0; this.buildControllers(); }
   /** Switch between Kinematic and Hybrid Physics. Rebuilds the world from the initial state (program must not be running). */
   setMode(m: 'kinematic' | 'physics'): void { if (['running', 'waiting', 'paused'].includes(this.interp.state) || this.anyControllerLive()) throw new Error('Dừng chương trình trước khi đổi chế độ mô phỏng'); this.workcell.mode = m; this.workcell.reset(); this.interp.setHost(this.workcell.host); this.buildControllers(); }
   setCollisionMode(m: CollisionMode): void { this.workcell.collisionMode = m; }
@@ -117,7 +119,7 @@ export class Simulation {
     this.ctrlEdge = this.workcell.bus.edgeLog.length;
   }
   private makeRuntime(c: ControllerData): ControllerRuntime {
-    const row = (kind: ControllerTraceKind, text: string, blockId?: string) => this.note({ t: this.time, controller: c.id, kind, text, blockId });
+    const row = (kind: ControllerTraceKind, text: string, blockId?: string) => this.note({ t: this.time - this.ctrlT0, controller: c.id, kind, text, blockId });
     const rt: ControllerRuntime = { id: c.id, name: c.name, robotId: c.robotId, program: null, activeBlocks: [], interp: null as unknown as Interpreter };
     rt.interp = new Interpreter(this.workcell.hostFor(c), {
       onBlocks: (b) => { rt.activeBlocks = b; this.onControllerChange?.(c.id); },
@@ -127,15 +129,20 @@ export class Simulation {
     }, this.interpOpts);
     return rt;
   }
+  /** Signals already ON when a Run begins (e.g. the sensor already sees the work-piece) appear at t = 0, so the trace still explains why the program does not wait. */
+  private noteInitialSignals(): void {
+    for (const sg of this.workcell.bus.signals.values()) if (sg.value) this.note({ t: 0, controller: '*', kind: 'signal', text: `${sg.name} ↑ ON (đã bật từ trước khi chạy)` });
+  }
   private traceControllerSignals(): void {
     const log = this.workcell.bus.edgeLog;
-    while (this.ctrlEdge < log.length) { const e = log[this.ctrlEdge++]!; this.note({ t: this.time, controller: '*', kind: 'signal', text: `${this.workcell.bus.get(e.signal)?.name ?? e.signal} ${e.edge === 'rising' ? '↑ ON' : '↓ OFF'}` }); }
+    while (this.ctrlEdge < log.length) { const e = log[this.ctrlEdge++]!; this.note({ t: this.time - this.ctrlT0, controller: '*', kind: 'signal', text: `${this.workcell.bus.get(e.signal)?.name ?? e.signal} ${e.edge === 'rising' ? '↑ ON' : '↓ OFF'}` }); }
   }
   /** Load the compiled program of one controller. Its runtime becomes "ready"; nothing runs yet. */
   loadController(id: string, program: IrProgram): void { const rt = this.controllers.get(id); if (!rt) throw new Error(`Không có controller ${id}`); rt.program = program; rt.interp.load(program); }
   startController(id: string): void {
     const rt = this.controllers.get(id); if (!rt?.program) throw new Error(`Controller ${id} chưa nạp chương trình`);
-    if (!this.anyControllerLive() && !this.started) { this.clearCollisionLog(); this.startCheck = true; }
+    // a new Run = no controller is live: the trace starts again at t = 0 (edges of signals that changed before the Run are not part of it)
+    if (!this.anyControllerLive()) { this.ctrlT0 = this.time; this.ctrlTrace = []; this.ctrlEdge = this.workcell.bus.edgeLog.length; this.noteInitialSignals(); if (!this.started) { this.clearCollisionLog(); this.startCheck = true; } }
     rt.interp.start();
   }
   /**
