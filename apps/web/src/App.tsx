@@ -122,7 +122,7 @@ export function App() {
   return (
     <div className="flex flex-col h-full">
       <div className="flex items-center gap-1 px-2 h-8 bg-panel border-b border-line">
-        <b className="mr-3">ISS · Industrial Simulation Studio</b>
+        <b className="mr-3">ISS · Industrial Simulation Studio</b><span className="lbl mr-3" data-testid="build-info" title={`Build ${__BUILD_INFO__.version} · commit ${__BUILD_INFO__.commit}${__BUILD_INFO__.dirty ? " (có thay đổi chưa commit)" : ""} · build lúc ${__BUILD_INFO__.builtAt}`}>v{__BUILD_INFO__.version} · <span data-testid="build-commit">{__BUILD_INFO__.commitShort}{__BUILD_INFO__.dirty ? "*" : ""}</span> · <span data-testid="build-time">{new Date(__BUILD_INFO__.builtAt).toLocaleString("vi-VN")}</span></span>
         {NAV.map(([w, l]) => <button key={w} data-testid={`nav-${w}`} className={`px-2 h-8 ${s.workspace === w ? 'border-b-2 border-accent text-accent' : 'text-mute hover:text-ink'}`} onClick={() => nav(w)}>{l}</button>)}
         <span className="ml-auto lbl" data-testid="proj-name">{s.meta.name}{s.dirty ? ' ●' : ''}</span>
       </div>

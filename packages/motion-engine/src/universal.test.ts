@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { quat } from '@iss/core';
@@ -18,8 +18,9 @@ function toSegment(p: number[], a: number[], b: number[]): number {
 }
 
 describe.skipIf(!have)('CR3 (pose6): MoveJ interpolates in joint space, MoveL is a straight line with slerp orientation', () => {
-  const s = new PackageSolver(load(CR).device); const start = [10, 25, 80, -20, 40, 15], goal = [-5, 40, 70, 10, 55, 40];
-  const p0 = s.fk(start), p1 = s.fk(goal);
+  const start = [10, 25, 80, -20, 40, 15], goal = [-5, 40, 70, 10, 55, 40];
+  let s!: PackageSolver; let p0!: ReturnType<PackageSolver['fk']>, p1!: ReturnType<PackageSolver['fk']>;
+  beforeAll(() => { s = new PackageSolver(load(CR).device); p0 = s.fk(start); p1 = s.fk(goal); }); // lazy: a skipped suite still runs its body
   it('MoveJ: every sample is the linear blend of the joint vectors, and the TCP path is NOT straight', () => {
     const rec = recordMotion(s, start, { id: 'a', type: 'MOVE_J', target: goal, speedPercent: 50 }, { every: 5 }); expect(rec.status).toBe('done');
     const n = rec.samples.length; let bend = 0;
@@ -57,7 +58,8 @@ describe.skipIf(!have)('CR3 (pose6): MoveJ interpolates in joint space, MoveL is
 });
 
 describe.skipIf(!have)('MG400 (position-yaw): MoveL straight, yaw continuous across ±180°', () => {
-  const s = new PackageSolver(load(MG).device); const start = [-20, 25, 25, 0]; const a = s.fk(start);
+  const start = [-20, 25, 25, 0]; let s!: PackageSolver; let a!: ReturnType<PackageSolver['fk']>;
+  beforeAll(() => { s = new PackageSolver(load(MG).device); a = s.fk(start); });
   it('straight line and linear yaw (the start yaw is j1 + j4 = −20°, so the turn is 50°)', () => {
     const goal = [a[0]! + 40, a[1]! + 60, a[2]! - 20, 30]; const rec = recordMotion(s, start, { id: 'l', type: 'MOVE_L', target: goal, speedPercent: 50 }, { every: 1 }); expect(rec.status, rec.error).toBe('done');
     let dev = 0, yawDev = 0; for (const smp of rec.samples) { dev = Math.max(dev, toSegment(smp.tcp, a, goal)); const along = dist(smp.tcp, a) / dist(a, goal); yawDev = Math.max(yawDev, Math.abs(smp.tcp[3]! - a[3]! - along * (30 - a[3]!))); expect(s.checkLimits(smp.joints)).toBeNull(); }

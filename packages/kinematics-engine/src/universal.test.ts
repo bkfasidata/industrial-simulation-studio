@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { quat } from '@iss/core';
@@ -35,7 +35,7 @@ describe('6R contract fixture: 12 cases incl. 1 unreachable', () => {
 });
 
 describe.skipIf(!have)('MG400: coupled tree with chained mimic joints (position-yaw)', () => {
-  const pkg = load(MG); const s = new PackageSolver(pkg.device);
+  let pkg!: DevicePackage; let s!: PackageSolver; beforeAll(() => { pkg = load(MG); s = new PackageSolver(pkg.device); }); // lazy: a skipped suite still runs its body
   it('has 4 active, 5 mimic and 1 fixed joint, one part without a mesh', () => {
     const j = pkg.device.joints; expect(j.filter((x) => x.mimic)).toHaveLength(5); expect(j.filter((x) => x.type === 'fixed')).toHaveLength(1); expect(s.jointCount).toBe(4); expect(pkg.device.parts.filter((p) => !p.mesh)).toHaveLength(1);
   });
@@ -81,7 +81,7 @@ describe.skipIf(!have)('MG400: coupled tree with chained mimic joints (position-
 });
 
 describe.skipIf(!have)('CR3: serial chain, pose6', () => {
-  const pkg = load(CR); const s = new PackageSolver(pkg.device);
+  let pkg!: DevicePackage; let s!: PackageSolver; beforeAll(() => { pkg = load(CR); s = new PackageSolver(pkg.device); });
   it('FK→IK→FK on 25 poses with full position and orientation', () => {
     let n = 0;
     for (let i = 0; i < 25; i++) {
