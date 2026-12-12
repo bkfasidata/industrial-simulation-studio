@@ -41,6 +41,9 @@ importers:
       '@iss/device-engine':
         specifier: workspace:*
         version: link:../../packages/device-engine
+      '@iss/device-package':
+        specifier: workspace:*
+        version: link:../../packages/device-package
       '@iss/kinematics-engine':
         specifier: workspace:*
         version: link:../../packages/kinematics-engine
@@ -245,6 +248,9 @@ importers:
       '@iss/device-engine':
         specifier: workspace:*
         version: link:../device-engine
+      '@iss/device-package':
+        specifier: workspace:*
+        version: link:../device-package
       '@iss/kinematics-engine':
         specifier: workspace:*
         version: link:../kinematics-engine
