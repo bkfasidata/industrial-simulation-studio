@@ -164,7 +164,7 @@ export const actions = {
   /** Switch the controller whose programs are edited and run: its own Blockly workspace is restored. */
   setActiveController(id: string | null) { const s = get(); const mine = s.programs.filter((p) => p.controllerId === id); const next = mine.find((p) => p.main) ?? mine[0]; set({ activeControllerId: id, ...(next ? { activeProgramId: next.id } : {}) }); },
   addPackageRecord(r: PackageRecord) { set((s) => ({ packages: [...s.packages.filter((x) => x.key !== r.key), r], dirty: true, rev: s.rev + 1 })); },
-  addController(c: ControllerData, program?: ProgramRecord) { set((s) => ({ controllers: [...s.controllers, c], programs: program ? [...s.programs, program] : s.programs, activeControllerId: s.activeControllerId ?? c.id, dirty: true, rev: s.rev + 1 })); },
+  addController(c: ControllerData, program?: ProgramRecord) { set((s) => ({ controllers: [...s.controllers, c], programs: program ? [...s.programs, program] : s.programs, activeControllerId: s.activeControllerId ?? c.id, ...(s.activeControllerId === null && program ? { activeProgramId: program.id } : {}), dirty: true, rev: s.rev + 1 })); }, // the first controller becomes active together with ITS program: Blockly must edit that one, not the legacy Main
   setActiveProgram(id: string) { set({ activeProgramId: id }); },
   setBreakpoints(id: string, bps: string[]) { set((s) => ({ programs: s.programs.map((p) => (p.id === id ? { ...p, breakpoints: bps } : p)), dirty: true })); },
   setConnections(list: { from: string; to: string }[]) { set((s) => ({ connections: list, dirty: true, rev: s.rev + 1 })); },
